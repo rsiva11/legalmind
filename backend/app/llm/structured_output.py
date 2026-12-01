@@ -74,13 +74,24 @@ async def chat_structured(
             )
             if result.finish_reason == "length":
                 raise OutputTruncated("The reply hit the output limit before the JSON was complete") from None
-            convo = convo + [
-                {"role": "assistant", "content": result.text},
-                {
-                    "role": "user",
-                    "content": f"That reply was invalid: {last_error}\nReturn only the corrected JSON object.",
-                },
-            ]
+            if len(result.text) <= 1500:
+                convo = convo + [
+                    {"role": "assistant", "content": result.text},
+                    {
+                        "role": "user",
+                        "content": f"That reply was invalid: {last_error}\nReturn only the corrected JSON object.",
+                    },
+                ]
+            else:
+                convo = convo + [
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Your previous JSON reply failed schema validation: {last_error}\n"
+                            "Fix the invalid field(s) and return only the corrected JSON object."
+                        ),
+                    }
+                ]
 
     # The message holds no model output: it can be logged safely
     raise StructuredOutputError(f"No valid output after {max_attempts} attempts")
