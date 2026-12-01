@@ -5,3 +5,10 @@ python-multipart
 regex<2026.11
 groq
 pytest 
+httpx
+
+opentelemetry-api
+opentelemetry-sdk
+
+pyjwt
+bcrypt

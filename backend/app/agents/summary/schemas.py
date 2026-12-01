@@ -45,7 +45,7 @@ class SummaryReport(BaseModel):
     status: Literal["ok", "ok_with_gaps", "unverified"]
     verification_result: str
     overview: str
-    overview_source: Literal["model", "template"]
+    overview_source: Literal["model", "template", "reviewer"]
     key_facts: list[SummaryLine]
     compliance: list[SummaryLine]
     risk: RiskSummary | None

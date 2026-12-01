@@ -99,6 +99,9 @@ def evaluate_escalation(state: "WorkflowState", today: date | None = None) -> Es
     if state.failed_step is not None and state.failed_step.startswith("guardrail:"):
         codes.add("guardrail_failure")
 
+    if state.document_withheld_count > 0:  # passages were withheld when the document was uploaded
+        codes.add("suspicious_document_content")
+
     if state.failed_step is None and any(s.status == "failed" for s in state.steps):
         codes.add("step_skipped")  # a non-fatal agent failure: part of the report is missing
 

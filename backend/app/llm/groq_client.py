@@ -8,6 +8,8 @@ from pydantic import BaseModel
 from app.config import get_settings
 from app.llm.rate_limiter import TokenRateLimiter
 from app.llm.token_manager import ensure_budget, estimate_tokens, record_usage
+from app.observability.metrics import record_llm_usage
+from app.observability.tracing import trace_llm_call
 
 logger = logging.getLogger(__name__)
 
@@ -62,32 +64,56 @@ async def chat(
         extra["reasoning_effort"] = settings.llm_reasoning_effort
 
     start = time.perf_counter()
-    try:
-        resp = await _get_client().chat.completions.create(
-            model=model_name,
-            messages=messages,
-            temperature=settings.llm_temperature if temperature is None else temperature,
-            max_tokens=cap,
-            **extra,
-        )
-    except GroqError as exc:
-        logger.error("Groq call failed (model=%s): %s", model_name, type(exc).__name__)
-        raise
+    async with trace_llm_call(model_name) as span:
+        try:
+            resp = await _get_client().chat.completions.create(
+                model=model_name,
+                messages=messages,
+                temperature=settings.llm_temperature if temperature is None else temperature,
+                max_tokens=cap,
+                **extra,
+            )
+        except GroqError as exc:
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            record_llm_usage(
+                model=model_name,
+                prompt_tokens=0,
+                completion_tokens=0,
+                latency_ms=latency_ms,
+                waited_ms=waited_ms,
+                error_type=type(exc).__name__,
+            )
+            logger.error("Groq call failed (model=%s): %s", model_name, type(exc).__name__)
+            raise
 
-    latency_ms = int((time.perf_counter() - start) * 1000)
-    usage = resp.usage
-    result = LLMResult(
-        text=resp.choices[0].message.content or "",
-        model=resp.model,
-        prompt_tokens=usage.prompt_tokens if usage else 0,
-        completion_tokens=usage.completion_tokens if usage else 0,
-        latency_ms=latency_ms,
-        finish_reason=resp.choices[0].finish_reason,
-        waited_ms=waited_ms,
-    )
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        usage = resp.usage
+        result = LLMResult(
+            text=resp.choices[0].message.content or "",
+            model=resp.model,
+            prompt_tokens=usage.prompt_tokens if usage else 0,
+            completion_tokens=usage.completion_tokens if usage else 0,
+            latency_ms=latency_ms,
+            finish_reason=resp.choices[0].finish_reason,
+            waited_ms=waited_ms,
+        )
+        span.set_attribute("llm.prompt_tokens", result.prompt_tokens)
+        span.set_attribute("llm.completion_tokens", result.completion_tokens)
+        span.set_attribute("llm.latency_ms", result.latency_ms)
+        span.set_attribute("llm.waited_ms", result.waited_ms)
+        if result.finish_reason:
+            span.set_attribute("llm.finish_reason", result.finish_reason)
+
     if usage:
         get_limiter().reconcile(ticket, result.prompt_tokens + result.completion_tokens)
     record_usage(result.prompt_tokens, result.completion_tokens, result.latency_ms)
+    record_llm_usage(
+        model=result.model,
+        prompt_tokens=result.prompt_tokens,
+        completion_tokens=result.completion_tokens,
+        latency_ms=result.latency_ms,
+        waited_ms=result.waited_ms,
+    )
     logger.info(
         "LLM call model=%s prompt_tokens=%d completion_tokens=%d finish_reason=%s latency_ms=%d waited_ms=%d",
         result.model, result.prompt_tokens, result.completion_tokens, result.finish_reason,

@@ -13,7 +13,7 @@ class LegalQuestionInput(BaseModel):
 
 class LegalQuote(BaseModel):
     label: str = Field(pattern=r"^K\d+$")
-    quote: str = Field(min_length=3, max_length=300)
+    quote: str = Field(min_length=3, max_length=1000)
 
 
 class LegalAnswerDraft(BaseModel):

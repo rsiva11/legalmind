@@ -109,17 +109,23 @@ def test_answer_without_a_citation_is_unverified():
 
 def test_unverifiable_quote_is_unverified():
     out = ask(draft(quotes=(("K1", "a quote that is not in the passage"),)), one())[0].output
-    assert (out.status, out.rejected_reason) == ("unverified", "no supporting quote could be verified")
+    assert (out.status, out.rejected_reason) == (
+        "unverified", "no supporting quote could be verified (1 quote(s): 1 text not found)",
+    )
 
 
 def test_quote_taken_from_a_different_passage_does_not_count():
     out = ask(draft(quotes=(("K1", "surcharge of 2 percent after 30 days"),)), two())[0].output
-    assert (out.status, out.rejected_reason) == ("unverified", "no supporting quote could be verified")
+    assert (out.status, out.rejected_reason) == (
+        "unverified", "no supporting quote could be verified (1 quote(s): 1 text not found)",
+    )
 
 
 def test_quote_for_an_uncited_label_does_not_count():
     out = ask(draft(quotes=(("K2", "surcharge of 2 percent after 30 days"),)), two())[0].output
-    assert (out.status, out.rejected_reason) == ("unverified", "no supporting quote could be verified")
+    assert (out.status, out.rejected_reason) == (
+        "unverified", "no supporting quote could be verified (1 quote(s): 1 uncited label)",
+    )
 
 
 def test_number_not_in_the_cited_passage_is_unverified():
@@ -172,3 +178,21 @@ def test_knowledge_goes_in_the_user_message_not_the_system_prompt():
 def test_only_cited_passages_supply_numbers():
     out = ask(draft(answer="A member gives 14 days notice [K1]. Meetings are every 6 months [K1]."), two())[0].output
     assert (out.status, out.rejected_reason) == ("unverified", "number(s) not in the cited passages: 6")
+
+def test_a_long_verbatim_quote_is_accepted():
+    long_text = " ".join(f"Rule {i} says that members must give notice of {i} days in writing." for i in range(1, 12))
+    knowledge = research_with(passage("K1", long_text))
+    out = ask(draft(answer="Members must give notice in writing [K1].", quotes=(("K1", long_text[:350]),)), knowledge)[0].output
+    assert out.status == "answered" and len(out.quotes[0].quote) == 350
+
+
+def test_quote_problems_are_counted_not_quoted():
+    out = ask(draft(quotes=(("K9", "14 days written notice"), ("K1", "not in the passage"))), one())[0].output
+    assert (out.status, out.rejected_reason) == (
+        "unverified", "no supporting quote could be verified (2 quote(s): 1 unknown label, 1 text not found)",
+    )
+
+
+def test_no_quotes_at_all_is_unverified():
+    out = ask(draft(quotes=()), one())[0].output
+    assert (out.status, out.rejected_reason) == ("unverified", "no supporting quote could be verified (0 quote(s))")

@@ -1,7 +1,7 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field,ConfigDict
 
 from app.agents.base_agent import AgentResult
 from app.agents.compliance.schemas import ComplianceReport
@@ -19,6 +19,10 @@ from app.business_logic.recommendation_engine import Recommendation
 from app.agents.research.schemas import ResearchResult
 
 Workflow = Literal["legal_question", "document_qa", "full_analysis"]
+
+model_config = ConfigDict(
+        json_schema_extra={"examples": [{"question": "What makes the consent of the parties to a contract free?"}]}
+    )
 
 
 class WorkflowRequest(BaseModel):
@@ -51,6 +55,7 @@ class WorkflowState(BaseModel):
     failed_step: str | None = None
     steps: list[StepRecord] = []
     warnings: list[str] = []
+    document_withheld_count: int = 0  # passages withheld at upload time (document guardrail)
     guardrail_findings: list[GuardrailFinding] = []
     duration_ms: int = 0
 

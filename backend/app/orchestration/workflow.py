@@ -24,6 +24,8 @@ from app.business_logic.recommendation_engine import recommend
 from app.guardrails.guardrail_manager import GuardrailManager
 from app.knowledge.analysis_retrieval import build_analysis_context
 from app.knowledge.rag_pipeline import run_rag
+from app.observability.metrics import record_human_review
+from app.observability.tracing import trace_workflow
 from app.orchestration.execution_context import ExecutionContext
 from app.orchestration.state import WorkflowState
 
@@ -80,6 +82,7 @@ def _note_retrieval(state: WorkflowState, context: Any) -> None:
     withheld = sum(1 for f in findings if f.action == "block")
     if withheld:
         state.warnings.append(f"{withheld} retrieved passage(s) were withheld as suspicious and not used")
+
 
 def _note_research(state: WorkflowState, research: Any) -> None:
     """Record knowledge-retrieval findings, and tell the user when passages were withheld."""
@@ -154,6 +157,7 @@ def _screen(state: WorkflowState, deps: WorkflowDeps, context: Any) -> None:
     elif result.action == "flag":
         state.warnings.append(f"Output guardrail flagged {len(result.findings)} item(s) for review")
 
+
 async def _legal_question(state: WorkflowState, deps: WorkflowDeps) -> None:
     question = state.question
     research = await _run_agent(state, deps.research, lambda: ResearchInput(question=question))
@@ -168,6 +172,7 @@ async def _legal_question(state: WorkflowState, deps: WorkflowDeps) -> None:
         state, deps.legal, lambda: LegalQuestionInput(question=question, knowledge=research)
     )
     _screen(state, deps, None)
+
 
 async def _document_qa(state: WorkflowState, deps: WorkflowDeps) -> None:
     doc, question = state.document_id, state.question
@@ -253,30 +258,43 @@ async def run_workflow(state: WorkflowState, deps: WorkflowDeps | None = None) -
     if deps is None:
         deps = WorkflowDeps()
     ctx = ExecutionContext.begin(state.request_id, state.workflow)
-    try:
-        await _RUNNERS[state.workflow](state, deps)
-    except Exception as exc:  # a workflow bug must never leave the state "running"
-        logger.error("Workflow %s crashed: %s", state.workflow, type(exc).__name__)
-        state.record_error("workflow", type(exc).__name__)
+    async with trace_workflow(
+        state.workflow,
+        request_id=state.request_id,
+        document_id=state.document_id,
+    ) as span:
+        try:
+            await _RUNNERS[state.workflow](state, deps)
+        except Exception as exc:  # a workflow bug must never leave the state "running"
+            logger.error("Workflow %s crashed: %s", state.workflow, type(exc).__name__)
+            state.record_error("workflow", type(exc).__name__)
 
-    try:
-        decision = deps.escalate(state)
-    except Exception as exc:  # fail closed: a broken check must never read as "no review needed"
-        logger.error("Escalation raised %s", type(exc).__name__)
-        decision = error_decision()
-    state.needs_human_review = decision.needs_human_review
-    state.review_codes = decision.codes
-    state.review_reasons = decision.reasons
+        try:
+            decision = deps.escalate(state)
+        except Exception as exc:  # fail closed: a broken check must never read as "no review needed"
+            logger.error("Escalation raised %s", type(exc).__name__)
+            decision = error_decision()
+        state.needs_human_review = decision.needs_human_review
+        state.review_codes = decision.codes
+        state.review_reasons = decision.reasons
 
-    try:
-        state.recommendations = deps.recommender(state)
-    except Exception as exc:  # advice text only: a failure is a warning, never a failed job
-        logger.error("Recommendation engine raised %s", type(exc).__name__)
-        state.recommendations = []
-        state.warnings.append("Recommendations could not be generated")
-    
-    state.duration_ms = ctx.elapsed_ms
-    state.complete()
+        if state.needs_human_review:
+            record_human_review(decision="escalated")
+
+        try:
+            state.recommendations = deps.recommender(state)
+        except Exception as exc:  # advice text only: a failure is a warning, never a failed job
+            logger.error("Recommendation engine raised %s", type(exc).__name__)
+            state.recommendations = []
+            state.warnings.append("Recommendations could not be generated")
+
+        state.duration_ms = ctx.elapsed_ms
+        state.complete()
+        span.set_attribute("workflow.status", state.status)
+        span.set_attribute("workflow.steps", len(state.steps))
+        span.set_attribute("workflow.total_tokens", state.total_tokens)
+        span.set_attribute("workflow.needs_human_review", state.needs_human_review)
+
     logger.info(
         "Workflow %s id=%s status=%s steps=%d llm_calls=%d tokens=%d duration_ms=%d",
         state.workflow, state.request_id, state.status, len(state.steps),

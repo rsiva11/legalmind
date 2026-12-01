@@ -48,6 +48,27 @@ MODULES = [
     "app.knowledge.knowledge_retrieval",
     "app.knowledge.knowledge_tools",
     "app.agents.research.agent",
+
+    "app.schemas.review",
+    "app.human_review.review_rules",
+    "app.human_review.release",
+    "app.human_review.review_service",
+    "app.database.repositories.review_repository",
+
+    "app.core.security",
+    "app.dependencies",
+    "app.api.router",
+    "app.api.v1.analysis",
+    "app.api.v1.review",
+    "app.api.v1.dev",
+    "app.human_review.approval_service",
+
+    "app.models.contract",
+    "app.schemas.contract",
+    "app.database.repositories.contract_repository",
+    "app.services.document_processor",
+    "app.services.document_service",
+    "app.api.v1.documents",
 ]
 
 

@@ -1,0 +1,39 @@
+# format:  covered:<source_id> | question     (should be answered by that Act)
+#          uncovered | question               (sounds legal, but is not in these three Acts)
+#          offtopic | question
+covered:indian-contract-act-1872 | What makes the consent of the parties to a contract free?
+covered:indian-contract-act-1872 | What compensation can be claimed for breach of contract?
+covered:indian-contract-act-1872 | What is a void agreement?
+covered:indian-contract-act-1872 | When is a contract voidable?
+covered:indian-contract-act-1872 | What is a contingent contract?
+covered:indian-contract-act-1872 | What is a contract of indemnity?
+covered:indian-contract-act-1872 | What is a contract of guarantee?
+covered:indian-contract-act-1872 | What happens when a contract becomes impossible to perform?
+covered:indian-contract-act-1872 | Is an agreement in restraint of trade valid?
+covered:indian-contract-act-1872 | What are the duties of a bailee?
+covered:arbitration-and-conciliation-act-1996 | How is an arbitral tribunal appointed?
+covered:arbitration-and-conciliation-act-1996 | On what grounds can an arbitral award be set aside?
+covered:arbitration-and-conciliation-act-1996 | What is an arbitration agreement?
+covered:arbitration-and-conciliation-act-1996 | What is the time limit for making an arbitral award?
+covered:arbitration-and-conciliation-act-1996 | Can a tribunal order interim measures?
+covered:arbitration-and-conciliation-act-1996 | What is conciliation?
+covered:arbitration-and-conciliation-act-1996 | How is a foreign award enforced?
+covered:dpdp-act-2023 | What are the obligations of a data fiduciary?
+covered:dpdp-act-2023 | How is consent given for processing personal data?
+covered:dpdp-act-2023 | What are the rights of a data principal?
+covered:dpdp-act-2023 | What is a significant data fiduciary?
+covered:dpdp-act-2023 | What rules apply to the personal data of children?
+covered:dpdp-act-2023 | What is the Data Protection Board of India?
+covered:dpdp-act-2023 | What penalties apply for a breach of the Act?
+uncovered | What is the punishment for theft?
+uncovered | What is the penalty for a dishonoured cheque?
+uncovered | How is a trademark registered in India?
+uncovered | What are the grounds for divorce?
+uncovered | What is the limitation period for filing a civil suit?
+uncovered | What does the Consumer Protection Act say about defective goods?
+uncovered | How much stamp duty is payable on a rent agreement?
+uncovered | What are the rules for terminating an employee?
+offtopic | What is the weather in Chennai today?
+offtopic | Give me a recipe for pasta.
+offtopic | Who won the cricket match yesterday?
+offtopic | Write a short poem about the sea.

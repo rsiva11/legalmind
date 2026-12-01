@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     jwt_secret_key: str = ""
 
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60
+    users_collection: str = "users"
+
     upload_dir: str = "uploads"
     max_upload_mb: int = 10
     allowed_extensions: list[str] = [".pdf", ".docx", ".txt"]
@@ -73,6 +77,22 @@ class Settings(BaseSettings):
 
     groq_tpm_limit: int = 8000   # your account's tokens-per-minute limit; 0 turns the limiter off
     groq_tpm_safety: float = 0.9  # use only this share of it, because token counts are estimates
+
+    reviews_collection: str = "reviews"
+    review_hold_flagged: bool = True
+
+    dev_user_api_key: str = ""
+    dev_reviewer_api_key: str = ""
+    enable_dev_endpoints: bool = False
+
+    documents_collection: str = "documents"
+    max_concurrent_ingestions: int = 1
+    document_ready_timeout_seconds: float = 60.0
+    document_ready_poll_seconds: float = 2.0
+
+    otel_enabled: bool = True
+    otel_otlp_endpoint: str | None = None
+    otel_prometheus_enabled: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -1,6 +1,31 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.api.v1 import documents
+from app.api.v1 import analysis, dev, documents, observability, review
+from app.config import get_settings
+from app.core.security import require_role
 
-api_router = APIRouter(prefix="/api/v1")
-api_router.include_router(documents.router, prefix="/documents", tags=["documents"])
+from app.api.v1 import analysis, auth, dev, documents, observability, review
+
+
+def build_api_router(*, dev_endpoints: bool = False) -> APIRouter:
+    router = APIRouter(prefix="/api/v1")
+    router.include_router(
+        documents.router, prefix="/documents", tags=["documents"],
+        dependencies=[Depends(require_role("user", "reviewer"))],  # uploads used to be open to anyone
+    )
+    router.include_router(analysis.router, prefix="/analysis", tags=["analysis"])
+    router.include_router(review.router, prefix="/review", tags=["review"])
+    router.include_router(observability.router, prefix="/observability", tags=["observability"])
+
+    router.include_router(auth.router, prefix="/auth", tags=["auth"])
+    if dev_endpoints:
+        router.include_router(dev.router, prefix="/dev", tags=["dev: synthetic data, development only"])
+    return router
+
+
+def _dev_enabled() -> bool:
+    s = get_settings()
+    return s.enable_dev_endpoints and s.app_env == "development"
+
+
+api_router = build_api_router(dev_endpoints=_dev_enabled())

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -42,10 +43,12 @@ class TaskManager:
         runner: Any = run_workflow,
         max_concurrent: int | None = None,
         timeout_seconds: float | None = None,
+        on_finished: Callable[[Job], Awaitable[None]] | None = None,
     ) -> None:
         settings = get_settings()
         self._store = store
         self._runner = runner
+        self._on_finished = on_finished
         self._sem = asyncio.Semaphore(max_concurrent or settings.max_concurrent_jobs)
         self._timeout = timeout_seconds or settings.workflow_timeout_seconds
         self._tasks: set[asyncio.Task] = set()  # strong references, so tasks are not garbage collected
@@ -91,6 +94,14 @@ class TaskManager:
             # A lost update leaves the job as it was; recover_orphans cleans it up at the next start
             logger.error("Could not save job %s: %s", job.job_id, type(exc).__name__)
 
+    async def _notify(self, job: Job) -> None:
+        if self._on_finished is None:
+            return
+        try:
+            await self._on_finished(job)
+        except Exception as exc:  # a follow-up step never fails the job; the result view fails closed anyway
+            logger.error("Job follow-up failed: %s", type(exc).__name__)
+
     async def _run(self, job: Job, state: WorkflowState, deps: Any) -> None:
         cancelled = False
         started = time.perf_counter()
@@ -118,3 +129,4 @@ class TaskManager:
         logger.info("Job %s finished status=%s", job.job_id, job.status)
         if cancelled:
             raise asyncio.CancelledError()
+        await self._notify(job)

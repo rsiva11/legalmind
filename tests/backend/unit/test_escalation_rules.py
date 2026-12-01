@@ -304,3 +304,8 @@ def test_thresholds_are_configurable(monkeypatch):
     assert codes(s) == ["compliance_needs_review"]
     monkeypatch.setattr(get_settings(), "escalation_min_risk_coverage", 0.9)
     assert codes(s) == ["compliance_needs_review", "low_risk_coverage"]
+
+def test_document_withheld_passages_escalate():
+    s = build()
+    s.document_withheld_count = 2
+    assert codes(s) == ["suspicious_document_content"]

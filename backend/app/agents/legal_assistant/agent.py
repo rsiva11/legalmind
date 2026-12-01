@@ -8,6 +8,8 @@ from app.agents.research.schemas import ResearchResult
 from app.schemas.knowledge import KnowledgeCitation
 from app.utils.text_utils import norm, numbers_in
 
+from collections import Counter
+
 logger = logging.getLogger(__name__)
 
 DISCLAIMER = (
@@ -22,7 +24,7 @@ UNVERIFIED_ANSWER = (
     "I could not verify an answer against the legal knowledge base. "
     "Please consult a qualified lawyer or the official source."
 )
-MAX_OUTPUT_TOKENS = 3500
+MAX_OUTPUT_TOKENS = 800
 _LABEL = re.compile(r"\[(K\d+)\]")
 
 
@@ -57,12 +59,23 @@ def check_legal_answer(draft: LegalAnswerDraft, research: ResearchResult) -> Leg
     if not cited:
         return fixed("unverified", UNVERIFIED_ANSWER, "answer has no citations")
 
-    good = [
-        q for q in draft.quotes
-        if q.label in cited and norm(q.quote) in norm(passages[q.label].text)
-    ]
+    good = []
+    misses: Counter[str] = Counter()
+    for q in draft.quotes:
+        if q.label not in passages:
+            misses["unknown label"] += 1
+        elif q.label not in cited:
+            misses["uncited label"] += 1
+        elif norm(q.quote) not in norm(passages[q.label].text):
+            misses["text not found"] += 1
+        else:
+            good.append(q)
     if not good:
-        return fixed("unverified", UNVERIFIED_ANSWER, "no supporting quote could be verified")
+        detail = ", ".join(
+            f"{misses[k]} {k}" for k in ("unknown label", "uncited label", "text not found") if misses[k]
+        )
+        reason = f"no supporting quote could be verified ({len(draft.quotes)} quote(s)" + (f": {detail}" if detail else "") + ")"
+        return fixed("unverified", UNVERIFIED_ANSWER, reason)
 
     cited_text = " ".join(passages[label].text for label in cited)
     missing = numbers_in(_LABEL.sub("", " ".join(texts))) - numbers_in(cited_text)

@@ -4,13 +4,19 @@ from pathlib import Path
 from fastapi import HTTPException, UploadFile
 
 from app.config import get_settings
+from app.core.security import Actor
+from app.knowledge import vector_store
+from app.models.contract import DocumentRecord
+from app.schemas.contract import ERROR_MESSAGES, GENERIC_ERROR
 from app.schemas.document import DocumentUploadResponse
+from app.services.document_processor import stored_path
 from app.utils.file_utils import (
     clean_display_name,
     get_extension,
     safe_stored_name,
     sha256_of,
 )
+from app.utils.time_utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -63,3 +69,69 @@ async def save_upload(file: UploadFile) -> DocumentUploadResponse:
         sha256=sha256_of(data),
         status="uploaded",
     )
+
+
+class DocumentAccessError(Exception):
+    """A document request was refused. The message is fixed text, safe to show."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _can_access(record: DocumentRecord, actor: Actor) -> bool:
+    return actor.role == "reviewer" or record.owner_id == actor.actor_id
+
+
+class DocumentService:
+    def __init__(self, store, processor, vectors=None, *, now=utc_now) -> None:
+        self._store = store
+        self._processor = processor
+        self._vectors = vectors if vectors is not None else vector_store
+        self._now = now
+
+    async def upload(self, file: UploadFile, actor: Actor) -> DocumentRecord:
+        saved = await save_upload(file)  # validates and writes the file; raises HTTPException if invalid
+        at = self._now()
+        record = DocumentRecord(
+            document_id=saved.document_id, owner_id=actor.actor_id, original_filename=saved.original_filename,
+            extension=saved.extension, size_bytes=saved.size_bytes, sha256=saved.sha256,
+            created_at=at, updated_at=at,
+        )
+        try:
+            await self._store.create(record.model_dump(mode="json"))
+        except Exception as exc:  # no record means no document: do not leave the file behind
+            stored_path(record.document_id, record.extension).unlink(missing_ok=True)
+            logger.error("Could not register upload id=%s: %s", record.document_id, type(exc).__name__)
+            raise
+        self._processor.start(record.document_id)
+        return record
+
+    async def get(self, document_id: str, actor: Actor) -> DocumentRecord:
+        doc = await self._store.get(document_id)
+        record = DocumentRecord.model_validate(doc) if doc else None
+        if record is None or not _can_access(record, actor):
+            raise DocumentAccessError(404, "Document not found")  # the same answer for "missing" and "not yours"
+        return record
+
+    async def list_documents(self, actor: Actor, limit: int = 50) -> list[DocumentRecord]:
+        owner = None if actor.role == "reviewer" else actor.actor_id
+        return [DocumentRecord.model_validate(d) for d in await self._store.list_documents(owner, limit)]
+
+    async def require_ready(self, document_id: str, actor: Actor) -> DocumentRecord:
+        record = await self.get(document_id, actor)
+        if record.status == "ready":
+            return record
+        if record.status == "failed":
+            reason = ERROR_MESSAGES.get(record.error_code or "", GENERIC_ERROR)
+            raise DocumentAccessError(409, f"This document could not be processed: {reason}")
+        raise DocumentAccessError(409, "This document is still being processed")
+
+    async def delete(self, document_id: str, actor: Actor) -> None:
+        record = await self.get(document_id, actor)
+        if record.status in ("uploaded", "processing"):
+            raise DocumentAccessError(409, "This document is still being processed; try again when it has finished")
+        await self._vectors.delete_document(document_id)
+        stored_path(document_id, record.extension).unlink(missing_ok=True)
+        await self._store.delete(document_id)

@@ -61,7 +61,8 @@ def test_nothing_found():
     assert (res.found, res.chunks) == (False, [])
 
 
-def test_budget_drops_whole_chunks_and_flags_truncation():
+def test_budget_drops_whole_chunks_and_flags_truncation(monkeypatch):
+    monkeypatch.setattr(get_settings(), "analysis_context_max_chars", 12000)  # two 5000-char chunks fit, three do not
     big = "x" * 5000
     table = {
         FACT_QUERIES["parties"]: [chunk(1, 0.9, big)],
