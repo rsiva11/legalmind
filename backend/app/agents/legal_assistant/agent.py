@@ -1,19 +1,27 @@
 import logging
 import re
+from collections import Counter
 
 from app.agents.base_agent import BaseAgent
-from app.agents.legal_assistant.prompts import build_messages
-from app.agents.legal_assistant.schemas import LegalAnswer, LegalAnswerDraft, LegalQuestionInput
+from app.agents.legal_assistant.prompts import build_general_messages, build_messages
+from app.agents.legal_assistant.schemas import (
+    GeneralLegalDraft,
+    LegalAnswer,
+    LegalAnswerDraft,
+    LegalQuestionInput,
+)
 from app.agents.research.schemas import ResearchResult
 from app.schemas.knowledge import KnowledgeCitation
 from app.utils.text_utils import norm, numbers_in
-
-from collections import Counter
 
 logger = logging.getLogger(__name__)
 
 DISCLAIMER = (
     "This is general legal information, not legal advice. "
+    "For decisions about your own situation, consult a qualified lawyer."
+)
+GENERAL_DISCLAIMER = (
+    "This is general legal information generated without verified statutory citations, not legal advice. "
     "For decisions about your own situation, consult a qualified lawyer."
 )
 NOT_FOUND_ANSWER = (
@@ -24,6 +32,12 @@ UNVERIFIED_ANSWER = (
     "I could not verify an answer against the legal knowledge base. "
     "Please consult a qualified lawyer or the official source."
 )
+RETRIEVAL_UNAVAILABLE_DISCLAIMER = (
+    "LegalMind could not access its legal knowledge base for this response. "
+    "This is general information generated without source verification and may be incomplete or outdated. "
+    "It is not legal advice. Verify applicable law using current official sources and consult a qualified lawyer."
+)
+
 MAX_OUTPUT_TOKENS = 800
 _LABEL = re.compile(r"\[(K\d+)\]")
 
@@ -106,16 +120,113 @@ class LegalAssistantAgent(BaseAgent[LegalQuestionInput, LegalAnswer]):
     output_schema = LegalAnswer
 
     async def execute(self, data: LegalQuestionInput) -> LegalAnswer:
-        knowledge = data.knowledge
-        if knowledge is not None and knowledge.status == "unavailable":
-            raise RuntimeError("legal knowledge base unavailable")
-        if knowledge is None or not knowledge.passages:  # no evidence: no LLM call and no fallback to memory
+        question = data.question.strip()
+
+        # Greetings do not require legal knowledge retrieval or an LLM call.
+        if question.casefold() in {
+            "hi",
+            "hello",
+            "hey",
+            "hi there",
+            "hello there",
+            "good morning",
+            "good afternoon",
+            "good evening",
+        }:
             return LegalAnswer(
-                status="not_found", answer=NOT_FOUND_ANSWER, source="none", disclaimer=DISCLAIMER
+                status="answered",
+                in_scope=True,
+                answer="Hello! How can I help you with a legal question?",
+                key_points=[],
+                citations=[],
+                jurisdiction_dependent=False,
+                seek_professional_advice=False,
+                source="none",
+                disclaimer=DISCLAIMER,
             )
+
+        knowledge = data.knowledge
+
+        # Retrieval failed, but the LegalAssistant can still attempt a
+        # general-information response with an explicit warning.
+        if knowledge is not None and knowledge.status == "unavailable":
+            answer = await self._answer_general(
+                question,
+                retrieval_unavailable=True,
+            )
+            logger.info(
+                "Legal assistant status=%s source=%s retrieval=unavailable",
+                answer.status,
+                answer.source,
+            )
+            return answer
+
+        # No relevant passages were found.
+        if knowledge is None or not knowledge.passages:
+            answer = await self._answer_general(question)
+            logger.info(
+                "Legal assistant status=%s source=%s",
+                answer.status,
+                answer.source,
+            )
+            return answer
+
+        # Knowledge passages exist: retain the existing evidence validation.
         draft = await self.ask_structured(
-            build_messages(data.question, knowledge.context), LegalAnswerDraft, max_tokens=MAX_OUTPUT_TOKENS
+            build_messages(question, knowledge.context),
+            LegalAnswerDraft,
+            max_tokens=MAX_OUTPUT_TOKENS,
         )
+
         answer = check_legal_answer(draft, knowledge)
-        logger.info("Legal assistant status=%s", answer.status)
+
+        # The model explicitly reports that the passages do not answer.
+        if answer.status == "not_found":
+            answer = await self._answer_general(question)
+
+        # Do not bypass the existing unverified-citation safeguards.
+        logger.info(
+            "Legal assistant status=%s source=%s",
+            answer.status,
+            answer.source,
+        )
         return answer
+
+    async def _answer_general(
+        self,
+        question: str,
+        *,
+        retrieval_unavailable: bool = False,
+    ) -> LegalAnswer:
+        draft = await self.ask_structured(
+            build_general_messages(question),
+            GeneralLegalDraft,
+            max_tokens=MAX_OUTPUT_TOKENS,
+        )
+
+        if not draft.in_scope:
+            return LegalAnswer(
+                status="out_of_scope",
+                in_scope=False,
+                answer=draft.answer,
+                source="none",
+                disclaimer=DISCLAIMER,
+            )
+
+        return LegalAnswer(
+            status="answered",
+            in_scope=True,
+            answer=draft.answer,
+            key_points=draft.key_points,
+            citations=[],
+            jurisdiction_dependent=draft.jurisdiction_dependent,
+            seek_professional_advice=True,
+            source="llm_general",
+            disclaimer=(
+                RETRIEVAL_UNAVAILABLE_DISCLAIMER
+                if retrieval_unavailable
+                else GENERAL_DISCLAIMER
+            ),
+        )
+
+    

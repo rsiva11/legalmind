@@ -28,7 +28,7 @@ def test_all_clear():
 def test_critical_when_everything_triggers():
     a = good_analysis(
         payment_terms=fact("ninety (90) days"),
-        termination_notice=fact("15 days"),
+        non_renewal_notice=fact("15 days"),
         governing_law=fact("the laws of New York"),
         term_or_expiry=fact("five (5) years"),
     )

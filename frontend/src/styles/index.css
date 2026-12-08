@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --lm-navy: #101b35;
+  --lm-blue: #365cf5;
+  --lm-indigo: #6558f5;
+  --lm-cyan: #27c5e8;
+  --lm-teal: #18b89a;
+  --lm-violet: #9b6bfa;
+  --lm-amber: #f5b942;
+  --lm-coral: #f47777;
+  --lm-bg: #f5f7fc;
+  --lm-lavender: #f4f1ff;
+  --lm-surface: #ffffff;
+  --lm-text: #172033;
+  --lm-text-secondary: #667085;
+  --lm-text-muted: #98a2b3;
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  background-color: var(--lm-bg);
+  color: var(--lm-text);
+}
+
+h1, h2, h3, .font-display {
+  font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) scale(1.03);
+  }
+}
+
+.animate-page-in {
+  animation: fadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-float-slow {
+  animation: floatSlow 8s ease-in-out infinite;
+}
+
+.lm-card {
+  @apply bg-white rounded-2xl border border-slate-200/80 shadow-sm transition-all duration-200;
+}
+
+.lm-card-hover {
+  @apply lm-card hover:shadow-md hover:-translate-y-0.5 hover:border-indigo-200;
+}
+
+.lm-btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white
+    bg-gradient-to-r from-[#365CF5] to-[#6558F5] shadow-sm shadow-indigo-500/20
+    hover:shadow-md hover:shadow-indigo-500/30 hover:-translate-y-0.5 active:translate-y-0
+    transition-all duration-150 disabled:opacity-50 disabled:pointer-events-none;
+}
+
+.lm-btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold
+    text-[#172033] bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300
+    transition-all duration-150 disabled:opacity-50 disabled:pointer-events-none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-in,
+  .animate-float-slow {
+    animation: none !important;
+  }
+  .lm-card-hover,
+  .lm-btn-primary {
+    transform: none !important;
+  }
+}

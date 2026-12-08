@@ -102,8 +102,10 @@ def evaluate_escalation(state: "WorkflowState", today: date | None = None) -> Es
     if state.document_withheld_count > 0:  # passages were withheld when the document was uploaded
         codes.add("suspicious_document_content")
 
+    
     if state.failed_step is None and any(s.status == "failed" for s in state.steps):
-        codes.add("step_skipped")  # a non-fatal agent failure: part of the report is missing
+        codes.add("step_skipped")
+
 
     if state.risk is not None and state.risk.candidates:
         codes.add("candidate_risks_present")

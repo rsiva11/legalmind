@@ -1,0 +1,56 @@
+schema_version: 1
+
+rule_sets:
+  - id: example-compliance
+    name: Example Compliance Rules
+    version: "1.0.0"
+    type: compliance
+
+    file: company_policies/example_policy.yaml
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+
+    jurisdiction: IN
+    contract_types:
+      - service_agreement
+
+    status: example
+    production_allowed: false
+
+    source:
+      title: Example Internal Policy
+      reference: EXAMPLE-POLICY
+
+    approval:
+      approved_by: null
+      approved_on: null
+
+    validity:
+      effective_from: "2026-12-01"
+      effective_until: null
+
+  - id: example-risk
+    name: Example Risk Rules
+    version: "1.0.0"
+    type: risk
+
+    file: risk_rules/example_risks.yaml
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+
+    jurisdiction: IN
+    contract_types:
+      - service_agreement
+
+    status: example
+    production_allowed: false
+
+    source:
+      title: Example Risk Criteria
+      reference: EXAMPLE-RISK
+
+    approval:
+      approved_by: null
+      approved_on: null
+
+    validity:
+      effective_from: "2026-12-01"
+      effective_until: null

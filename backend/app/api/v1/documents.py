@@ -1,9 +1,12 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, Response, UploadFile
 
 from app.core.security import Actor, require_role
 from app.dependencies import get_document_service
 from app.schemas.contract import DocumentView
 from app.services.document_service import DocumentAccessError, DocumentService
+
+from app.dependencies import get_audit_service, get_document_service
+from app.services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -19,12 +22,20 @@ async def upload_document(
     file: UploadFile = File(...),
     actor: Actor = Depends(require_role("user", "reviewer")),
     service: DocumentService = Depends(get_document_service),
+    audit: AuditService | None = Depends(get_audit_service),
 ):
     """Upload a contract (.pdf, .docx or .txt). It is checked and stored now, then processed in the
     background: poll GET /documents/{document_id} until its status is 'ready'."""
     record = await service.upload(file, actor)
+    if audit is not None:
+        await audit.log_event(
+            actor=actor,
+            action="document_uploaded",
+            resource_type="document",
+            resource_id=record.document_id,
+            metadata={"extension": record.extension, "size_bytes": record.size_bytes},
+        )
     return DocumentView.from_record(record)
-
 
 @router.get("", response_model=list[DocumentView])
 async def list_documents(
@@ -50,13 +61,18 @@ async def get_document(
 
 @router.delete("/{document_id}", status_code=204, response_class=Response)
 async def delete_document(
+    request: Request,
     document_id: str = DOCUMENT_ID,
     actor: Actor = Depends(require_role("user", "reviewer")),
     service: DocumentService = Depends(get_document_service),
 ):
-    """Delete the file, its stored text chunks and the record. Jobs that already analysed it keep their results."""
+    """Delete the file, its stored text chunks, the record, and its reviews."""
     try:
         await service.delete(document_id, actor)
     except DocumentAccessError as exc:
         raise _refuse(exc) from None
+
+    reviews = getattr(request.app.state, "reviews", None)
+    if reviews is not None:
+        await reviews.delete_for_document(document_id)
     return Response(status_code=204)

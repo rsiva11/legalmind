@@ -12,3 +12,4 @@ opentelemetry-sdk
 
 pyjwt
 bcrypt
+reportlab

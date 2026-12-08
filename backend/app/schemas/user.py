@@ -44,3 +44,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in_minutes: int
     user: UserResponse
+
+class UserRoleUpdateRequest(BaseModel):
+    role: UserRole
+    is_active: bool | None = None

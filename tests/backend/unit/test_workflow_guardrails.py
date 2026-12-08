@@ -170,3 +170,32 @@ def test_full_analysis_report_shows_withheld_passages():
     state = run(start(document_id="d1", mode="full_analysis"), full_deps(analysis_context=FakeRetrieval(ctx)))
     assert (state.status, state.warnings) == ("completed", [WITHHELD])
     assert WITHHELD in state.summary.could_not_confirm and state.summary.status == "ok_with_gaps"
+
+def test_greeting_output_is_screened():
+    finding = GuardrailFinding(
+        guardrail="output",
+        action="block",
+        code="legal_advice",
+        field="legal_answer.answer",
+        detail="Unsafe legal advice detected",
+    )
+
+    class BlockingGreeting:
+        def check_outputs(self, state, context):
+            return GuardrailResult(
+                guardrail="output",
+                findings=[finding],
+            )
+
+    answer = legal_answer("You should sue immediately.")
+    deps = WorkflowDeps(
+        legal=Fake("legal_assistant", answer, calls=1),
+        guardrails=BlockingGreeting(),
+    )
+
+    state = run(start(question="hi"), deps)
+
+    assert state.status == "failed"
+    assert state.failed_step == "guardrail:output"
+    assert state.legal_answer is None
+    assert [f.code for f in state.guardrail_findings] == ["legal_advice"]

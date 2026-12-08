@@ -1,8 +1,11 @@
+import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agents.base_agent import AgentResult, AgentUsage
 from app.agents.compliance.agent import ComplianceAgent
 from app.agents.compliance.schemas import ComplianceInput
 from app.agents.contract.agent import ContractAgent
@@ -28,6 +31,9 @@ from app.observability.metrics import record_human_review
 from app.observability.tracing import trace_workflow
 from app.orchestration.execution_context import ExecutionContext
 from app.orchestration.state import WorkflowState
+from app.business_logic.compliance_rules import load_rules
+from app.business_logic.risk_rules import load_risk_rules
+from app.rule_governance.service import RuleGovernanceService
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +56,10 @@ class WorkflowDeps:
     recommender: Callable[[Any], Any] = recommend
     rag: Callable[[str, str], Awaitable[Any]] = run_rag
     analysis_context: Callable[[str], Awaitable[Any]] = build_analysis_context
+    include_analysis_research: bool = True
+    load_compliance_rules: Callable[[], Any] = load_rules
+    load_risk_rules: Callable[[], Any] = load_risk_rules
+    rule_governance: RuleGovernanceService | None = None
 
 
 async def _run_agent(state: WorkflowState, agent: Any, build_input: Callable[[], Any], *, fatal: bool = True):
@@ -62,6 +72,42 @@ async def _run_agent(state: WorkflowState, agent: Any, build_input: Callable[[],
         return None
     state.record_step(result, fatal=fatal)
     return result.output if result.status == "ok" else None
+
+
+async def _run_parallel_agents(
+    state: WorkflowState,
+    jobs: list[tuple[str, Any, Callable[[], Any], bool]],
+) -> dict[str, Any | None]:
+    """Run independent agents concurrently and record results in stable plan order.
+
+    Each agent owns its execution/usage trace. Results are committed to workflow
+    state only after all sibling tasks finish, so persisted step ordering remains
+    deterministic even when completion ordering differs.
+    """
+    async def invoke(name: str, agent: Any, build_input: Callable[[], Any]):
+        started = time.perf_counter()
+        try:
+            result = await agent.run(build_input())
+            return result
+        except Exception as exc:
+            logger.error("Parallel workflow step %s raised %s", name, type(exc).__name__)
+            return AgentResult(
+                agent=name,
+                status="failed",
+                output=None,
+                error_type=type(exc).__name__,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                usage=AgentUsage(),
+            )
+
+    results = await asyncio.gather(
+        *(invoke(name, agent, build_input) for name, agent, build_input, _ in jobs)
+    )
+    outputs: dict[str, Any | None] = {}
+    for (name, _agent, _build_input, fatal), result in zip(jobs, results):
+        state.record_step(result, fatal=fatal)
+        outputs[name] = result.output if result.status == "ok" else None
+    return outputs
 
 
 async def _retrieve(state: WorkflowState, call: Callable[[], Awaitable[Any]]):
@@ -89,6 +135,38 @@ def _note_research(state: WorkflowState, research: Any) -> None:
     state.guardrail_findings.extend(research.findings)
     if research.withheld_count:
         state.warnings.append(f"{research.withheld_count} knowledge passage(s) were withheld as suspicious and not used")
+
+
+def _reader_facing_warnings(warnings: list[str]) -> list[str]:
+    """Translate relevant workflow warnings into plain-language report notes."""
+    messages: list[str] = []
+
+    for warning in warnings:
+        text = warning.casefold()
+
+        if "recommendations could not be generated" in text:
+            message = (
+                "Recommendations could not be generated for this document."
+            )
+        elif "withheld as suspicious" in text:
+            message = (
+                "Some document or reference passages were excluded because "
+                "they were flagged as suspicious. The analysis does not rely "
+                "on those passages."
+            )
+        elif "step failed" in text and "results are missing" in text:
+            message = (
+                "Some analysis results could not be completed and are not "
+                "included in this report."
+            )
+        else:
+            # Internal guardrail and processing diagnostics stay internal.
+            continue
+
+        if message not in messages:
+            messages.append(message)
+
+    return messages
 
 
 def _with_warnings(summary: SummaryReport, warnings: list[str]) -> SummaryReport:
@@ -159,17 +237,40 @@ def _screen(state: WorkflowState, deps: WorkflowDeps, context: Any) -> None:
 
 
 async def _legal_question(state: WorkflowState, deps: WorkflowDeps) -> None:
-    question = state.question
-    research = await _run_agent(state, deps.research, lambda: ResearchInput(question=question))
+    question = state.question.strip()
+
+    # Handle greetings before research/LLM work.
+    # Handle greetings through the LLM, without unnecessary legal research.
+    if question.casefold() in {"hi", "hello", "hey", "good morning", "good afternoon", "good evening"}:
+        greeting = await _run_agent(
+            state,
+            deps.legal,
+            lambda: LegalQuestionInput(question=question, knowledge=None),
+        )
+        if greeting is not None:
+            state.legal_answer = greeting
+        _screen(state, deps, None)
+        return
+
+    research = await _run_agent(
+        state, deps.research, lambda: ResearchInput(question=question)
+    )
     if research is None:  # the research step failed: never answer from memory
         return
+
     state.research = research
     _note_research(state, research)
+
     if research.status == "unavailable":
-        state.record_error("research", research.unavailable_reason or "unavailable")
-        return
+        state.warnings.append(
+            "Legal knowledge-base retrieval was unavailable. "
+            "The response will use general LLM knowledge and has not been verified against LegalMind's sources."
+        )
+
     state.legal_answer = await _run_agent(
-        state, deps.legal, lambda: LegalQuestionInput(question=question, knowledge=research)
+        state,
+        deps.legal,
+        lambda: LegalQuestionInput(question=question, knowledge=research),
     )
     _screen(state, deps, None)
 
@@ -197,6 +298,56 @@ async def _full_analysis(state: WorkflowState, deps: WorkflowDeps) -> None:
     if not context.evidence:
         state.record_error("retrieval", "NoEvidence")
         return
+    # Load one validated rule configuration for the entire analysis.
+    try:
+        if deps.rule_governance is not None:
+            if not state.jurisdiction or not state.contract_type:
+                raise ValueError(
+                    "Jurisdiction and contract type are required for governed analysis"
+                )
+
+            compliance_set, risk_set = await asyncio.gather(
+                deps.rule_governance.load_compliance_rules(
+                    jurisdiction=state.jurisdiction,
+                    contract_type=state.contract_type,
+                ),
+                deps.rule_governance.load_risk_rules(
+                    jurisdiction=state.jurisdiction,
+                    contract_type=state.contract_type,
+                ),
+            )
+
+            compliance_rules = compliance_set.rules
+            risk_rules = risk_set.rules
+
+            state.rule_provenance = {
+                "compliance": compliance_set.entry.model_dump(mode="json"),
+                "risk": risk_set.entry.model_dump(mode="json"),
+            }
+
+        else:
+            from app.config import get_settings
+
+            if get_settings().app_env.strip().lower() not in {
+                "development", "testing", "test"
+            }:
+                raise RuntimeError(
+                    "Governed rule loading is required outside development/testing"
+                )
+
+            compliance_rules = deps.load_compliance_rules()
+            risk_rules = deps.load_risk_rules()
+
+        if not compliance_rules:
+            raise ValueError("No compliance rules configured")
+
+        if not risk_rules:
+            raise ValueError("No risk rules configured")
+
+    except Exception as exc:
+        logger.exception("Workflow rule configuration could not be loaded")
+        state.record_error("rule_configuration", type(exc).__name__)
+        return
 
     contract = await _run_agent(
         state, deps.contract, lambda: ContractAnalysisInput(document_id=doc, context=context)
@@ -205,18 +356,55 @@ async def _full_analysis(state: WorkflowState, deps: WorkflowDeps) -> None:
         return
     state.contract = contract
 
-    state.compliance = await _run_agent(
-        state, deps.compliance, lambda: ComplianceInput(document_id=doc, analysis=contract), fatal=False
-    )
+    parallel_jobs: list[tuple[str, Any, Callable[[], Any], bool]] = []
+    if deps.include_analysis_research:
+        parallel_jobs.append((
+            "research",
+            deps.research,
+            lambda: ResearchInput(question=_build_research_query(contract)),
+            False,
+        ))
+    parallel_jobs.extend([
+        (
+            "compliance",
+            deps.compliance,
+            lambda: ComplianceInput(
+                document_id=doc,
+                analysis=contract,
+                rules=compliance_rules,
+            ),
+            False,
+        ),
+        (
+            "risk",
+            deps.risk,
+            lambda: RiskInput(
+                document_id=doc,
+                analysis=contract,
+                context=context,
+                rules=risk_rules,
+            ),
+            False,
+        ),
+    ])
+
+    parallel_outputs = await _run_parallel_agents(state, parallel_jobs)
+
+    research = parallel_outputs.get("research")
+    if research is not None:
+        state.research = research
+        _note_research(state, research)
+        if research.status == "unavailable":
+            state.warnings.append(
+                "Legal reference research was unavailable; the report is based on the uploaded document and configured checks."
+            )
+
+    state.compliance = parallel_outputs.get("compliance")
     _sanitize(state, deps, "compliance")
     if state.status == "failed":
         return
-    state.risk = await _run_agent(
-        state,
-        deps.risk,
-        lambda: RiskInput(document_id=doc, analysis=contract, context=context),
-        fatal=False,
-    )
+
+    state.risk = parallel_outputs.get("risk")
     _sanitize(state, deps, "risk")
     if state.status == "failed":
         return
@@ -225,8 +413,13 @@ async def _full_analysis(state: WorkflowState, deps: WorkflowDeps) -> None:
         state,
         deps.verification,
         lambda: VerificationInput(
-            document_id=doc, context=context, analysis=contract,
-            compliance=state.compliance, risk=state.risk,
+            document_id=doc,
+            context=context,
+            analysis=contract,
+            compliance=state.compliance,
+            risk=state.risk,
+            compliance_rules=compliance_rules,
+            risk_rules=risk_rules,
         ),
     )
     if verification is None:
@@ -239,6 +432,7 @@ async def _full_analysis(state: WorkflowState, deps: WorkflowDeps) -> None:
         lambda: SummaryInput(
             document_id=doc, context=context, analysis=contract, verification=verification,
             compliance=state.compliance, risk=state.risk,
+            include_overview=False,
         ),
     )
     if summary is None:
@@ -252,6 +446,12 @@ _RUNNERS = {
     "document_qa": _document_qa,
     "full_analysis": _full_analysis,
 }
+
+def _build_research_query(contract: Any) -> str:
+    topics = sorted({c.clause_type.replace("_", " ") for c in contract.clauses})
+    if not topics:
+        return "contract validity, termination notice, governing law, and dispute resolution under Indian law"
+    return "Indian statutory rules on " + ", ".join(topics[:6])
 
 
 async def run_workflow(state: WorkflowState, deps: WorkflowDeps | None = None) -> WorkflowState:

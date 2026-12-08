@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     policies_dir: str = "../data/company_policies"
 
     risk_rules_dir: str = "../data/risk_rules"
+    rule_registry_dir: str = "../data/rule_registry"
     risk_threshold_medium: int = 20
     risk_threshold_high: int = 40
     risk_threshold_critical: int = 70
@@ -79,7 +80,7 @@ class Settings(BaseSettings):
     groq_tpm_safety: float = 0.9  # use only this share of it, because token counts are estimates
 
     reviews_collection: str = "reviews"
-    review_hold_flagged: bool = True
+    review_hold_flagged: bool = True 
 
     dev_user_api_key: str = ""
     dev_reviewer_api_key: str = ""

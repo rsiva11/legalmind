@@ -42,3 +42,8 @@ class MongoReviewStore:
             {"$set": fields, "$push": {"events": event}},
         )
         return result.modified_count == 1
+    
+    async def delete_by_document(self, document_id: str) -> int:
+        """Remove pending/orphaned reviews when their source document is deleted."""
+        result = await _col().delete_many({"document_id": document_id})
+        return result.deleted_count

@@ -64,3 +64,8 @@ class ReviewService:
         except Exception as exc:  # fail closed: released_view treats a missing record as pending
             logger.error("Review lookup failed: %s", type(exc).__name__)
         return released_view(job, review, hold=hold)
+
+    async def delete_for_document(self, document_id: str) -> int:
+        if not hasattr(self._store, "delete_by_document"):
+            return 0
+        return await self._store.delete_by_document(document_id)

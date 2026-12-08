@@ -1,0 +1,74 @@
+
+import { apiRequest } from "./client";
+
+// Review management
+export const getReviewQueue = () => apiRequest("/api/v1/review/queue");
+export const getOverdueReviews = () => apiRequest("/api/v1/review/overdue");
+
+export const escalateOverdueReviews = () =>
+  apiRequest("/api/v1/review/escalate-overdue", {
+    method: "POST",
+  });
+
+export const getReviewDetail = (reviewId) =>
+  apiRequest(`/api/v1/review/${reviewId}`);
+
+export function decideReview(reviewId, { decision, note, replacement_text }) {
+  const payload = { decision };
+
+  if (note) payload.note = note;
+  if (replacement_text) payload.replacement_text = replacement_text;
+
+  return apiRequest(`/api/v1/review/${reviewId}/decision`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function escalateReview(reviewId, code = "manual_escalation") {
+  return apiRequest(`/api/v1/review/${reviewId}/escalate`, {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+// Audit management
+export function listAuditEvents(action = "") {
+  const q = action ? `?action=${encodeURIComponent(action)}` : "";
+  return apiRequest(`/api/v1/audit${q}`);
+}
+
+// Observability
+export const getObsHealth = () =>
+  apiRequest("/api/v1/observability/health");
+
+export const getObsMetrics = () =>
+  apiRequest("/api/v1/observability/metrics");
+
+export const getObsAlerts = () =>
+  apiRequest("/api/v1/observability/alerts");
+
+export const getObsTrace = () =>
+  apiRequest("/api/v1/observability/trace");
+
+export const getObsCosts = () =>
+  apiRequest("/api/v1/observability/costs");
+
+// NEW: List recent OpenTelemetry traces
+export const listObsTraces = (limit = 30) =>
+  apiRequest(`/api/v1/observability/traces?limit=${limit}`);
+
+// NEW: Get detailed trace waterfall
+export const getObsTraceDetail = (traceId) =>
+  apiRequest(`/api/v1/observability/traces/${encodeURIComponent(traceId)}`);
+
+// User management
+export const listUsers = () =>
+  apiRequest("/api/v1/users");
+
+export function updateUserRole(userId, { role, is_active }) {
+  return apiRequest(`/api/v1/users/${userId}/role`, {
+    method: "PATCH",
+    body: JSON.stringify({ role, is_active }),
+  });
+}

@@ -1,22 +1,35 @@
+
 from app.config import get_settings
 from app.schemas.document import BuiltContext, EvidenceItem, RetrievalResult
 
 
 def build_context(result: RetrievalResult, max_chars: int | None = None) -> BuiltContext:
-    budget = max_chars or get_settings().context_max_chars
+    budget = (
+        get_settings().context_max_chars
+        if max_chars is None
+        else max_chars
+    )
+
     evidence: list[EvidenceItem] = []
     blocks: list[str] = []
-    used = 0
     truncated = False
 
-    for i, chunk in enumerate(result.chunks, start=1):
-        label = f"E{i}"
+    for chunk in result.chunks:
+        label = f"E{len(evidence) + 1}"
         block = f"[{label}] (page {chunk.page_number})\n{chunk.text}"
-        if used + len(block) > budget:
+
+        # Measure the complete rendered context, including wrappers
+        # and separators, before accepting the candidate chunk.
+        candidate_body = "\n\n".join([*blocks, block])
+        candidate_text = (
+            "<evidence>\n" + candidate_body + "\n</evidence>"
+        )
+
+        if len(candidate_text) > budget:
             truncated = True
-            break
+            continue
+
         blocks.append(block)
-        used += len(block) + 2
         evidence.append(
             EvidenceItem(
                 label=label,
@@ -28,7 +41,12 @@ def build_context(result: RetrievalResult, max_chars: int | None = None) -> Buil
             )
         )
 
-    text = "<evidence>\n" + "\n\n".join(blocks) + "\n</evidence>" if blocks else ""
+    text = (
+        "<evidence>\n" + "\n\n".join(blocks) + "\n</evidence>"
+        if blocks
+        else ""
+    )
+
     return BuiltContext(
         text=text,
         evidence=evidence,

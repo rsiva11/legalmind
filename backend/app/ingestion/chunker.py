@@ -23,7 +23,8 @@ def _split_long(section: str, max_chars: int, overlap: int) -> list[str]:
     for sentence in sentences:
         if current and len(current) + len(sentence) + 1 > max_chars:
             pieces.append(current.strip())
-            current = current[-overlap:] + " " + sentence
+            overlap_text = current[-overlap:] if overlap > 0 else ""
+            current = overlap_text + " " + sentence
         else:
             current = f"{current} {sentence}".strip()
     if current.strip():

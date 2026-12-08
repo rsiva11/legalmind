@@ -2,7 +2,16 @@ import json
 import re
 
 from api_fixture import (
-    ANSWER, REVIEWER, USER, flagged_legal_runner, make_api, submit, wait_result,
+    ANSWER,
+    REVIEWER,
+    USER,
+    Recorder,
+    flagged_legal_runner,
+    make_api,
+    submit,
+    upload,
+    wait_document,
+    wait_result,
 )
 from app.api.router import _dev_enabled
 from app.config import get_settings
@@ -89,7 +98,7 @@ def test_unflagged_result_is_released_without_caching(monkeypatch):
         assert (body["status"], body["reviewed"], body["notice"]) == ("released", False, None)
         assert body["legal_answer"]["answer"] == ANSWER
         assert set(body) == {"job_id", "workflow", "status", "notice", "reviewed", "reviewer_note", "legal_answer",
-                             "document_answer", "summary", "recommendations", "warnings"}
+                             "document_answer", "summary", "recommendations", "warnings", "orchestration"}
         assert api.reviews.creates == 0
 
 
@@ -256,3 +265,40 @@ def test_dev_endpoints_need_the_development_environment(monkeypatch):
         monkeypatch.setattr(s, "enable_dev_endpoints", enabled)
         monkeypatch.setattr(s, "app_env", env)
         assert _dev_enabled() is expected
+
+def test_analysis_api_propagates_authenticated_initiator(monkeypatch):
+    recorder = Recorder()
+
+    with make_api(monkeypatch, runner=recorder) as api:
+        uploaded = upload(api)
+
+        assert uploaded.status_code == 202
+
+        document_id = uploaded.json()["document_id"]
+
+        ready = wait_document(api, document_id)
+        assert ready.status_code == 200
+        assert ready.json()["status"] == "ready"
+
+        response = submit(
+            api,
+            {
+                "document_id": document_id,
+                "mode": "full_analysis",
+                "jurisdiction": "IN",
+                "contract_type": "service_agreement",
+            },
+        )
+
+        assert response.status_code == 202
+
+        wait_result(api, response.json()["job_id"])
+
+        assert len(recorder.states) == 1
+
+        state = recorder.states[0]
+
+        # The API key fixture authenticates as the synthetic dev user.
+        assert state.initiator_id == "dev-user"
+        assert state.jurisdiction == "IN"
+        assert state.contract_type == "service_agreement"

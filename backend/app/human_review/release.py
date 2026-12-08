@@ -8,6 +8,7 @@ from app.agents.summary.agent import render_markdown
 from app.agents.summary.schemas import SummaryReport
 from app.business_logic.recommendation_engine import Recommendation
 from app.config import get_settings
+from app.llm.model_config import calculate_cost_usd
 from app.orchestration.task_manager import Job
 from app.schemas.review import Review
 
@@ -18,6 +19,44 @@ NOTICES = {
     "rejected": "A reviewer did not approve this result, so it cannot be shown.",
     "flagged": "This result was flagged for review and has not been reviewed yet.",
 }
+
+
+class AgentTraceStep(BaseModel):
+    agent: str
+    status: Literal["ok", "failed"]
+    duration_ms: int
+    llm_calls: int
+    tokens: int
+    error_type: str | None = None
+
+
+class VerificationSummary(BaseModel):
+    result: str
+    semantic_checked: bool
+    counts: dict[str, int] = {}
+    withheld_count: int = 0
+    issue_codes: list[str] = []
+
+
+class StatutoryRef(BaseModel):
+    source_title: str
+    page_number: int | None = None
+    source_url: str | None = None
+
+
+class OrchestrationSummary(BaseModel):
+    duration_ms: int
+    total_llm_calls: int
+    total_tokens: int
+    estimated_cost_usd: float
+    steps: list[AgentTraceStep] = []
+    verification: VerificationSummary | None = None
+    legal_references: list[StatutoryRef] = []
+    guardrail_blocks: int = 0
+    guardrail_flags: int = 0
+    needs_human_review: bool = False
+    review_codes: list[str] = []
+    review_reasons: list[str] = []
 
 
 class ReleasedResult(BaseModel):
@@ -34,11 +73,73 @@ class ReleasedResult(BaseModel):
     summary: SummaryReport | None = None
     recommendations: list[Recommendation] = []
     warnings: list[str] = []
+    orchestration: OrchestrationSummary | None = None
 
 
 def _public(answer):
     """rejected_reason is for reviewers and logs, not end users."""
     return answer.model_copy(update={"rejected_reason": None}) if answer is not None else None
+
+
+def _build_orchestration(state) -> OrchestrationSummary:
+    model_name = get_settings().groq_model
+    est_prompt = int(state.total_tokens * 0.75)
+    est_completion = max(0, state.total_tokens - est_prompt)
+    est_cost = calculate_cost_usd(model_name, est_prompt, est_completion)
+
+    verification = None
+    if state.verification is not None:
+        v = state.verification
+        verification = VerificationSummary(
+            result=v.result,
+            semantic_checked=v.semantic_checked,
+            counts=dict(v.counts),
+            withheld_count=len(v.withheld_item_ids),
+            issue_codes=[i.code for i in v.issues],
+        )
+
+    refs: list[StatutoryRef] = []
+    if state.research is not None and state.research.passages:
+        seen = set()
+        for p in state.research.passages:
+            key = (p.source_title, p.page_number)
+            if key not in seen:
+                seen.add(key)
+                refs.append(
+                    StatutoryRef(
+                        source_title=p.source_title,
+                        page_number=p.page_number,
+                        source_url=p.source_url,
+                    )
+                )
+
+    blocks = sum(1 for f in state.guardrail_findings if f.action == "block")
+    flags = sum(1 for f in state.guardrail_findings if f.action == "flag")
+
+    return OrchestrationSummary(
+        duration_ms=state.duration_ms,
+        total_llm_calls=state.total_llm_calls,
+        total_tokens=state.total_tokens,
+        estimated_cost_usd=est_cost,
+        steps=[
+            AgentTraceStep(
+                agent=s.agent,
+                status=s.status,
+                duration_ms=s.duration_ms,
+                llm_calls=s.llm_calls,
+                tokens=s.tokens,
+                error_type=s.error_type,
+            )
+            for s in state.steps
+        ],
+        verification=verification,
+        legal_references=refs,
+        guardrail_blocks=blocks,
+        guardrail_flags=flags,
+        needs_human_review=state.needs_human_review,
+        review_codes=list(state.review_codes),
+        review_reasons=list(state.review_reasons),
+    )
 
 
 def released_view(job: Job, review: Review | None, *, hold: bool | None = None) -> ReleasedResult:
@@ -58,6 +159,7 @@ def released_view(job: Job, review: Review | None, *, hold: bool | None = None) 
         "summary": state.summary,
         "recommendations": list(state.recommendations),
         "warnings": list(state.warnings),
+        "orchestration": _build_orchestration(state),
     }
     if not state.needs_human_review:
         return ReleasedResult(status="released", **base, **content)

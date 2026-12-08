@@ -189,3 +189,30 @@ def test_job_round_trips_through_json():
     doc = job.model_dump(mode="json")
     json.dumps(doc)  # must be JSON-safe: this is what MongoDB receives
     assert Job.model_validate(doc) == job
+
+async def unexpected_runner(state, deps=None):
+    raise RuntimeError("unexpected internal failure")
+
+
+def test_unexpected_runner_exception_is_persisted():
+    async def main():
+        store = FakeStore()
+        mgr = TaskManager(
+            store,
+            runner=unexpected_runner,
+            max_concurrent=1,
+            timeout_seconds=5,
+        )
+
+        job_id = await mgr.submit(new_state())
+        await mgr.wait_all()
+
+        job = await mgr.get(job_id)
+
+        assert job.status == "failed"
+        assert job.failed_step == "runner"
+        assert job.result.status == "failed"
+        assert job.result.steps[-1].agent == "runner"
+        assert job.result.steps[-1].error_type == "RuntimeError"
+
+    asyncio.run(main())

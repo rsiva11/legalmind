@@ -13,6 +13,7 @@ from app.human_review.review_service import ReviewService
 from app.orchestration.router import route
 from app.orchestration.state import Workflow, WorkflowRequest, WorkflowState
 from app.orchestration.task_manager import Job, TaskManager
+from app.orchestration.workflow import WorkflowDeps
 
 logger = logging.getLogger(__name__)
 
@@ -30,10 +31,17 @@ class Submission(BaseModel):
 
 
 class Orchestrator:
-    def __init__(self, tasks: TaskManager, guardrails: Any = None, reviews: ReviewService | None = None) -> None:
+    def __init__(
+        self,
+        tasks: TaskManager,
+        guardrails: Any = None,
+        reviews: ReviewService | None = None,
+        workflow_deps: WorkflowDeps | None = None,
+    ) -> None:
         self._tasks = tasks
         self._guardrails = guardrails if guardrails is not None else GuardrailManager()
         self._reviews = reviews
+        self._workflow_deps = workflow_deps
 
     def _check_input(self, request: WorkflowRequest) -> InputCheck:
         try:
@@ -55,10 +63,21 @@ class Orchestrator:
             raise GuardrailBlocked(check.user_message or GUARDRAIL_ERROR_MESSAGE, check.result.findings)
         return check
 
-    async def submit(self, request: WorkflowRequest, deps: Any = None, *, document_withheld_count: int = 0) -> Submission:
+    async def submit(
+        self,
+        request: WorkflowRequest,
+        deps: Any = None,
+        *,
+        document_withheld_count: int = 0,
+        initiator_id: str | None = None,
+    ) -> Submission:
         check = self._check_input(request)  # a blocked request creates no job
         decision = route(request)  # RoutingError propagates: a bad request creates no job
-        state = WorkflowState.start(request, decision)
+        state = WorkflowState.start(
+            request,
+            decision,
+            initiator_id=initiator_id,
+        )
         state.question_masked = check.masked_question
         state.guardrail_findings.extend(check.result.findings)
         if document_withheld_count > 0 and decision.workflow != "legal_question":
@@ -67,7 +86,10 @@ class Orchestrator:
                 f"{document_withheld_count} passage(s) of this document were withheld as suspicious "
                 "when it was uploaded and are not used"
             )
-        job_id = await self._tasks.submit(state, deps)
+        job_id = await self._tasks.submit(
+            state,
+            deps if deps is not None else self._workflow_deps,
+        )
         notices = [PII_NOTICE] if any(f.code == "pii_masked" for f in check.result.findings) else []
         return Submission(job_id=job_id, workflow=decision.workflow, reason=decision.reason, notices=notices)
 

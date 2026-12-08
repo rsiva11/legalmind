@@ -33,7 +33,7 @@ def test_review_recommendations_follow_the_code_order():
 
 
 def test_non_compliant_and_triggered_findings():
-    out = recs(build(good_analysis(termination_notice=fact("15 days"))))
+    out = recs(build(good_analysis(non_renewal_notice=fact("15 days"))))
     assert shape(out) == [
         ("review", "high_severity_noncompliance", None),
         ("finding", "compliance:non_compliant", "EX-001"),
@@ -41,14 +41,14 @@ def test_non_compliant_and_triggered_findings():
     ]
     assert out[0].text == ACTIONS["high_severity_noncompliance"]
     assert out[1].text == (
-        "Discuss 'Termination notice of at least 30 days' with the counterparty or your legal team: "
+        "Discuss 'Non-renewal notice of at least 30 days' with the counterparty or your legal team: "
         "the contract does not meet this rule."
     )
-    assert out[2].text == "Review the 'Short termination notice' risk (operational, high severity) with your legal team."
+    assert out[2].text == "Review the 'Short non-renewal notice' risk (operational, high severity) with your legal team."
 
 
 def test_needs_review_findings():
-    out = recs(build(good_analysis(termination_notice=fact("ten business days"))))
+    out = recs(build(good_analysis(non_renewal_notice=fact("ten business days"), termination_notice=fact("ten business days"))))
     assert shape(out) == [
         ("review", "compliance_needs_review", None),
         ("finding", "compliance:needs_review", "EX-001"),
@@ -56,7 +56,7 @@ def test_needs_review_findings():
         ("finding", "risk:needs_review", "RK-005"),
     ]
     assert out[1].text == (
-        "Check the wording for 'Termination notice of at least 30 days' manually: "
+        "Check the wording for 'Non-renewal notice of at least 30 days' manually: "
         "it could not be judged automatically."
     )
 
@@ -70,7 +70,7 @@ def test_not_found_and_unassessed_rules_get_no_individual_recommendation():
 
 
 def test_withheld_findings_are_skipped():
-    s = build(good_analysis(termination_notice=fact("15 days")))
+    s = build(good_analysis(non_renewal_notice=fact("15 days")))
     s.verification = s.verification.model_copy(update={"withheld_finding_ids": ["compliance:EX-001"]})
     assert shape(recs(s)) == [
         ("review", "high_severity_noncompliance", None),

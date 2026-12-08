@@ -24,8 +24,8 @@ _UNIT_DAYS = {"day": 1.0, "week": 7.0, "month": 365.25 / 12, "year": 365.25}
 
 _QUALIFIER = r"(business\s+|working\s+|calendar\s+)?"
 _UNIT = r"(day|week|month|year)s?\b"
-_DIGITS = re.compile(rf"(\d+(?:\.\d+)?)\)?\s*{_QUALIFIER}{_UNIT}", re.I)
-_WORD_NUM = re.compile(rf"\b({'|'.join(_WORDS)})\s+{_QUALIFIER}{_UNIT}", re.I)
+_DIGITS = re.compile(rf"(\d+(?:\.\d+)?)\)?[\s-]+{_QUALIFIER}{_UNIT}", re.I)
+_WORD_NUM = re.compile(rf"\b({'|'.join(_WORDS)})[\s-]+{_QUALIFIER}{_UNIT}", re.I)
 
 
 def load_rules(directory: Path | None = None) -> list[ComplianceRule]:

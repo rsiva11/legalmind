@@ -63,35 +63,90 @@ async def chat_structured(
 
     for attempt in range(1, max_attempts + 1):
         result = await chat(convo, **chat_kwargs)
+
         try:
+            # A complete, schema-valid JSON object is accepted even if the
+            # provider reports "length" as the finish reason.
             return schema.model_validate(_extract_json(result.text))
-        except (ValueError, ValidationError) as exc:  # JSONDecodeError is a ValueError
+
+        except (ValueError, ValidationError) as exc:
             last_error = str(exc)[:500]
+
             logger.warning(
-                "Structured output invalid (attempt %d/%d): %s | reply_chars=%d finish_reason=%s completion_tokens=%d%s",
-                attempt, max_attempts, type(exc).__name__, len(result.text), result.finish_reason,
-                result.completion_tokens, _error_locations(exc),
+                "Structured output invalid (attempt %d/%d): %s | "
+                "reply_chars=%d finish_reason=%s completion_tokens=%d%s",
+                attempt,
+                max_attempts,
+                type(exc).__name__,
+                len(result.text),
+                result.finish_reason,
+                result.completion_tokens,
+                _error_locations(exc),
             )
+
             if result.finish_reason == "length":
-                raise OutputTruncated("The reply hit the output limit before the JSON was complete") from None
-            if len(result.text) <= 1500:
-                convo = convo + [
-                    {"role": "assistant", "content": result.text},
-                    {
-                        "role": "user",
-                        "content": f"That reply was invalid: {last_error}\nReturn only the corrected JSON object.",
-                    },
-                ]
-            else:
+                current_limit = chat_kwargs.get("max_tokens")
+
+                # Only retry truncation when we can explicitly increase
+                # the output budget. Never retry with the same limit.
+                if (
+                    attempt >= max_attempts
+                    or not isinstance(current_limit, int)
+                    or isinstance(current_limit, bool)
+                    or current_limit <= 0
+                ):
+                    raise OutputTruncated(
+                        "The reply hit the output limit before the JSON was complete"
+                    ) from None
+
+                next_limit = max(current_limit + 1, int(current_limit * 1.5))
+
+                chat_kwargs = {
+                    **chat_kwargs,
+                    "max_tokens": next_limit,
+                }
+
+                # Do not feed incomplete JSON back as assistant content.
                 convo = convo + [
                     {
                         "role": "user",
                         "content": (
-                            f"Your previous JSON reply failed schema validation: {last_error}\n"
-                            "Fix the invalid field(s) and return only the corrected JSON object."
+                            "Your previous response was cut off before the JSON "
+                            "object was complete. Return the COMPLETE JSON object "
+                            "again, matching the supplied schema. Keep descriptions "
+                            "and evidence quotations concise, but preserve every "
+                            "supported finding. Do not omit findings to save tokens. "
+                            "Return JSON only."
                         ),
                     }
                 ]
+                continue
 
-    # The message holds no model output: it can be logged safely
-    raise StructuredOutputError(f"No valid output after {max_attempts} attempts")
+            if attempt < max_attempts:
+                if len(result.text) <= 1500:
+                    convo = convo + [
+                        {"role": "assistant", "content": result.text},
+                        {
+                            "role": "user",
+                            "content": (
+                                f"That reply was invalid: {last_error}\n"
+                                "Return only the corrected JSON object."
+                            ),
+                        },
+                    ]
+                else:
+                    convo = convo + [
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Your previous JSON reply failed schema validation: "
+                                f"{last_error}\n"
+                                "Fix the invalid field(s) and return only the "
+                                "corrected JSON object."
+                            ),
+                        }
+                    ]
+
+    raise StructuredOutputError(
+        f"No valid output after {max_attempts} attempts"
+    )

@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field, model_validator
 from app.agents.contract.schemas import ClauseType, EvidenceRef
 
 FactField = Literal[
-    "effective_date", "term_or_expiry", "termination_notice", "payment_terms", "governing_law"
+    "effective_date", "term_or_expiry", "termination_notice",
+    "breach_cure_period", "non_renewal_notice", "payment_terms", "governing_law"
 ]
 CheckType = Literal[
     "field_present", "duration_at_least", "duration_at_most", "value_in_list", "clause_present"

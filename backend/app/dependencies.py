@@ -25,3 +25,6 @@ def get_auth_service(request: Request):
 
 def get_escalation_service(request: Request):
     return request.app.state.escalations
+
+def get_audit_service(request: Request):
+    return getattr(request.app.state, "audit", None)

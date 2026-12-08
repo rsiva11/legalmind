@@ -40,3 +40,22 @@ class MongoUserStore:
     async def get_by_email(self, email: str) -> dict | None:
         doc = await _col().find_one({"email": email.strip().lower()})
         return _rename(doc) if doc else None
+
+    async def list_users(self, limit: int = 50) -> list[dict]:
+        cursor = _col().find({}).sort("created_at", -1).limit(limit)
+        docs = [d async for d in cursor]
+        return [_rename(d) for d in docs]
+
+    async def update_role(
+        self,
+        user_id: str,
+        role: str,
+        is_active: bool | None = None,
+    ) -> dict | None:
+        fields: dict = {"role": role}
+        if is_active is not None:
+            fields["is_active"] = is_active
+        result = await _col().update_one({"_id": user_id}, {"$set": fields})
+        if result.matched_count == 0:
+            return None
+        return await self.get_by_id(user_id)

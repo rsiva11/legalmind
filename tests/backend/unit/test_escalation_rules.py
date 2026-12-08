@@ -15,6 +15,7 @@ from app.guardrails.result import GuardrailFinding
 from app.orchestration.router import route
 from app.orchestration.state import WorkflowRequest, WorkflowState
 from test_router_state import result as agent_result
+from app.orchestration.state import StepRecord
 
 TODAY = date(2026, 6, 1)
 DATE_IDS = ("fact:effective_date", "fact:term_or_expiry")
@@ -86,12 +87,12 @@ def test_low_severity_noncompliance_and_medium_risk_do_not_escalate():
 
 
 def test_high_severity_noncompliance():
-    assert codes(build(good_analysis(termination_notice=fact("15 days")))) == ["high_severity_noncompliance"]
+    assert codes(build(good_analysis(non_renewal_notice=fact("15 days")))) == ["high_severity_noncompliance"]
 
 
 def test_compliance_needs_review():
-    s = build(good_analysis(termination_notice=fact("ten business days")))
-    assert s.risk.score.coverage == 0.6  # RK-002 and RK-005 are both unreadable
+    s = build(good_analysis(non_renewal_notice=fact("ten business days"), termination_notice=fact("ten business days")))
+    assert s.risk.score.coverage == 0.6  # RK-002 and RK-005 assess separate notice periods
     assert codes(s) == ["compliance_needs_review"]
 
 
@@ -119,7 +120,7 @@ def test_unresolved_share_boundary():
     ],
 )
 def test_high_and_critical_risk_levels(extra, level):
-    a = good_analysis(payment_terms=fact("ninety (90) days"), termination_notice=fact("15 days"), **extra)
+    a = good_analysis(payment_terms=fact("ninety (90) days"), non_renewal_notice=fact("15 days"), **extra)
     s = build(a)
     assert s.risk.score.level == level  # sanity check of the fixture
     assert codes(s) == ["high_severity_noncompliance", "high_risk_level"]
@@ -142,7 +143,7 @@ def test_risk_view_follows_the_summary():
     # the report says critical, but the user sees "low" (findings were withheld): the user's view wins
     critical = build(
         good_analysis(
-            payment_terms=fact("ninety (90) days"), termination_notice=fact("15 days"),
+            payment_terms=fact("ninety (90) days"), non_renewal_notice=fact("15 days"),
             governing_law=fact("the laws of New York"), term_or_expiry=fact("five (5) years"),
         )
     )
@@ -300,7 +301,7 @@ def test_error_decision():
 
 
 def test_thresholds_are_configurable(monkeypatch):
-    s = build(good_analysis(termination_notice=fact("ten business days")))  # coverage 0.6
+    s = build(good_analysis(non_renewal_notice=fact("ten business days")))  # coverage 0.6
     assert codes(s) == ["compliance_needs_review"]
     monkeypatch.setattr(get_settings(), "escalation_min_risk_coverage", 0.9)
     assert codes(s) == ["compliance_needs_review", "low_risk_coverage"]
@@ -309,3 +310,23 @@ def test_document_withheld_passages_escalate():
     s = build()
     s.document_withheld_count = 2
     assert codes(s) == ["suspicious_document_content"]
+
+
+def test_nonfatal_failed_step_uses_step_skipped():
+    state = build()
+    state.workflow = "full_analysis"
+    state.steps.append(
+        StepRecord(
+            agent="risk",
+            status="failed",
+            duration_ms=100,
+            llm_calls=1,
+            tokens=100,
+            error_type="StructuredOutputError",
+        )
+    )
+
+    decision = evaluate_escalation(state, TODAY)
+
+    assert decision.needs_human_review is True
+    assert "step_skipped" in decision.codes

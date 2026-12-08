@@ -17,6 +17,9 @@ from app.schemas.document import BuiltContext, RAGResult
 
 from app.agents.research.schemas import ResearchResult
 
+from app.business_logic.compliance_rules import load_rules
+from app.business_logic.risk_rules import load_risk_rules
+
 CTX = make_context()
 MODES = ("contract", "compliance", "risk", "verification", "summary")
 
@@ -67,7 +70,7 @@ def summary_report():
     return SummaryReport(
         document_id="d1", status="ok", verification_result="pass", overview="o", overview_source="template",
         key_facts=[], compliance=[], risk=None, suggestions=[], could_not_confirm=[],
-        disclaimer="d", markdown="## Overview\no",
+        disclaimer="d", markdown="## Overviewo",
     )
 
 
@@ -86,6 +89,7 @@ def full_deps(**override):
         verification=Fake("verification", verification_report(), tokens=10, calls=1),
         summary=Fake("summary", summary_report(), tokens=20, calls=1),
         analysis_context=FakeRetrieval(CTX),
+        include_analysis_research=False,
     )
     parts.update(override)
     return WorkflowDeps(**parts)
@@ -130,6 +134,7 @@ def test_full_analysis_happy_path():
     assert deps.contract.inputs[0].context == CTX
     assert isinstance(deps.verification.inputs[0], VerificationInput)
     assert deps.summary.inputs[0].verification == deps.verification.output
+    assert deps.summary.inputs[0].include_overview is False
     seen = {b for name in MODES for b in getattr(deps, name).budgets}
     assert seen == {get_settings().analysis_token_budget}  # analysis gets the larger budget
 
@@ -155,8 +160,12 @@ def test_optional_step_failure_is_a_warning(which):
     assert getattr(deps.verification.inputs[0], which) is None
     assert state.summary.status == "ok_with_gaps"
     assert warning in state.summary.could_not_confirm
-    assert warning in state.summary.markdown  # the missing section is visible to the user
+    assert (
+        "Some analysis results could not be completed and are not included "
+        "in this report."
+    ) in state.summary.markdown
 
+    assert warning not in state.summary.markdown
 
 def test_verification_failure_is_fatal():
     deps = full_deps(verification=Fake("verification", status="failed", error="ValueError"))
@@ -222,3 +231,90 @@ def test_qa_retrieval_error():
     )
     assert (state.status, state.failed_step) == ("failed", "retrieval")
     assert qa.inputs == [] and state.document_answer is None
+
+def test_compliance_and_risk_agents_execute_concurrently():
+    a = good_analysis()
+    arrived = 0
+    both_started = asyncio.Event()
+
+    class BarrierFake(Fake):
+        async def run(self, data):
+            nonlocal arrived
+            self.inputs.append(data)
+            arrived += 1
+            if arrived == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), timeout=0.5)
+            return AgentResult(
+                agent=self.name,
+                status="ok",
+                output=self.output,
+                duration_ms=1,
+                usage=AgentUsage(llm_calls=self.calls, prompt_tokens=self.tokens, completion_tokens=0),
+            )
+
+    deps = full_deps(
+        compliance=BarrierFake("compliance", comp_report(a), calls=1),
+        risk=BarrierFake("risk", risk_report(a), calls=1),
+    )
+    state = run(start(document_id="d1", mode="full_analysis"), deps)
+
+    assert state.status == "completed"
+    assert both_started.is_set()
+    # Completion may be concurrent, but persisted workflow steps stay deterministic.
+    assert [step.agent for step in state.steps] == [
+        "contract", "compliance", "risk", "verification", "summary"
+    ]
+
+def test_full_analysis_loads_each_rule_configuration_once():
+    compliance_rules = load_rules()
+    risk_rules = load_risk_rules()
+
+    compliance_loader = lambda: compliance_rules
+    risk_loader = lambda: risk_rules
+
+    compliance_calls = 0
+    risk_calls = 0
+
+    def load_compliance():
+        nonlocal compliance_calls
+        compliance_calls += 1
+        return compliance_loader()
+
+    def load_risk():
+        nonlocal risk_calls
+        risk_calls += 1
+        return risk_loader()
+
+    deps = full_deps(
+        load_compliance_rules=load_compliance,
+        load_risk_rules=load_risk,
+    )
+
+    state = run(start(document_id="d1", mode="full_analysis"), deps)
+
+    assert state.status == "completed"
+    assert compliance_calls == 1
+    assert risk_calls == 1
+
+    assert deps.compliance.inputs[0].rules == compliance_rules
+    assert deps.risk.inputs[0].rules == risk_rules
+
+    verification_input = deps.verification.inputs[0]
+
+    assert verification_input.compliance_rules == compliance_rules
+    assert verification_input.risk_rules == risk_rules
+
+def test_rule_configuration_failure_stops_full_analysis():
+    deps = full_deps(
+        load_compliance_rules=lambda: [],
+    )
+
+    state = run(start(document_id="d1", mode="full_analysis"), deps)
+
+    assert state.status == "failed"
+    assert state.failed_step == "rule_configuration"
+    assert deps.contract.inputs == []
+    assert deps.compliance.inputs == []
+    assert deps.risk.inputs == []
+    assert deps.verification.inputs == []

@@ -1,4 +1,4 @@
-"""OpenTelemetry SDK initialization and lifecycle management for LegalMind.
+"""OpenTelemetry SDK initialization, lifecycle, and in-process trace buffer.
 
 Security rule: Never attach contract text, retrieved chunks, PII, prompts,
 or API keys to OTel resources, spans, or metrics. Metadata only.
@@ -7,7 +7,9 @@ or API keys to OTel resources, spans, or metrics. Metadata only.
 from __future__ import annotations
 
 import logging
+from collections import deque
 from dataclasses import dataclass
+from typing import Sequence
 
 from opentelemetry import metrics, trace
 from opentelemetry.sdk.metrics import MeterProvider
@@ -16,14 +18,94 @@ from opentelemetry.sdk.metrics.export import (
     PeriodicExportingMetricReader,
 )
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import (
     BatchSpanProcessor,
     ConsoleSpanExporter,
     SimpleSpanProcessor,
+    SpanExporter,
+    SpanExportResult,
 )
 
 logger = logging.getLogger(__name__)
+
+
+class InMemoryTraceBuffer(SpanExporter):
+    """Stores the most recent finished spans in memory for built-in UI tracing."""
+
+    def __init__(self, maxlen: int = 300) -> None:
+        self._spans: deque[dict] = deque(maxlen=maxlen)
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        for s in spans:
+            ctx = s.context
+            if not ctx:
+                continue
+            start_ns = s.start_time or 0
+            end_ns = s.end_time or start_ns
+            self._spans.append(
+                {
+                    "trace_id": format(ctx.trace_id, "032x"),
+                    "span_id": format(ctx.span_id, "016x"),
+                    "parent_span_id": format(s.parent.span_id, "016x") if s.parent else None,
+                    "name": s.name,
+                    "start_ns": start_ns,
+                    "end_ns": end_ns,
+                    "duration_ms": round(max(0, end_ns - start_ns) / 1_000_000, 2),
+                    "status": s.status.status_code.name if s.status else "UNSET",
+                    "attributes": dict(s.attributes) if s.attributes else {},
+                }
+            )
+        return SpanExportResult.SUCCESS
+
+    def list_traces(self, limit: int = 30) -> list[dict]:
+        by_trace: dict[str, list[dict]] = {}
+        for span in self._spans:
+            by_trace.setdefault(span["trace_id"], []).append(span)
+
+        summaries: list[dict] = []
+        for trace_id, group in by_trace.items():
+            group.sort(key=lambda x: x["start_ns"])
+            root = next((g for g in group if g["parent_span_id"] is None), group[0])
+            min_start = min(g["start_ns"] for g in group)
+            max_end = max(g["end_ns"] for g in group)
+            has_error = any(g["status"] == "ERROR" for g in group)
+            summaries.append(
+                {
+                    "trace_id": trace_id,
+                    "root_name": root["name"],
+                    "duration_ms": round(max(0, max_end - min_start) / 1_000_000, 2),
+                    "span_count": len(group),
+                    "status": "ERROR" if has_error else "OK",
+                    "start_ns": min_start,
+                }
+            )
+        summaries.sort(key=lambda x: x["start_ns"], reverse=True)
+        return summaries[:limit]
+
+    def get_trace(self, trace_id: str) -> list[dict]:
+        spans = [s for s in self._spans if s["trace_id"] == trace_id]
+        if not spans:
+            return []
+        spans.sort(key=lambda x: x["start_ns"])
+        base = spans[0]["start_ns"]
+        return [
+            {
+                **s,
+                "offset_ms": round(max(0, s["start_ns"] - base) / 1_000_000, 2),
+            }
+            for s in spans
+        ]
+
+    def clear(self) -> None:
+        self._spans.clear()
+
+
+_trace_buffer = InMemoryTraceBuffer()
+
+
+def get_trace_buffer() -> InMemoryTraceBuffer:
+    return _trace_buffer
 
 
 @dataclass
@@ -65,6 +147,7 @@ def init_opentelemetry(
     )
 
     tracer_provider = TracerProvider(resource=resource)
+    tracer_provider.add_span_processor(SimpleSpanProcessor(_trace_buffer))
     metric_readers = []
 
     if enable_console_export:

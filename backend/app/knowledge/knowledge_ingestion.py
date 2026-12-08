@@ -44,6 +44,10 @@ async def ingest_knowledge(
         try:
             ingested = ingest_document(manifest.path_of(source))  # same cleaning, chunking, injection scan
             vectors = embed_fn([c.text for c in ingested.chunks])
+            if len(vectors) != len(ingested.chunks):
+                raise ValueError(
+                    "Embedding count does not match document chunk count"
+                )
             docs = [
                 {
                     "source_id": source.id,

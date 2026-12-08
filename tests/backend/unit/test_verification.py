@@ -33,7 +33,7 @@ def test_good_data_code_only():
     a = good_analysis()
     r = verify(a, comp_report(a), risk_report(a))
     assert r.result == "pass_with_warnings"  # a code-only run can never be a plain pass
-    assert r.counts == {"verified": 8}
+    assert r.counts == {"verified": 10}
     assert codes(r) == ["semantic_check_skipped"]
     assert r.withheld_item_ids == [] and r.withheld_finding_ids == []
 
@@ -49,7 +49,7 @@ def test_tampered_items_are_withheld():
     )
     r = verify(a, comp_report(a), risk_report(a))
     assert r.result == "pass_with_warnings"
-    assert r.counts == {"verified": 5, "failed_check": 3}
+    assert r.counts == {"verified": 7, "failed_check": 3}
     assert r.withheld_item_ids == ["fact:payment_terms", "fact:governing_law", "party:1"]
     assert r.withheld_finding_ids == [
         "compliance:EX-002", "compliance:EX-003", "compliance:EX-005", "risk:RK-001", "risk:RK-003",
@@ -62,7 +62,7 @@ def test_tampered_items_are_withheld():
 
 def test_tampered_reports_fail():
     good = good_analysis()
-    other = good_analysis(termination_notice=fact("15 days", "E2", "on thirty (30) days written notice"))
+    other = good_analysis(non_renewal_notice=fact("15 days", "E2", "thirty (30) days written notice of non-renewal"))
     bad_risk = risk_report(good)
     bad_risk = bad_risk.model_copy(update={"score": bad_risk.score.model_copy(update={"total_points": 99})})
     r = verify(good, comp_report(other), bad_risk)

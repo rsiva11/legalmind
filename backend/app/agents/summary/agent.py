@@ -31,6 +31,8 @@ FACT_LABELS = {
     "effective_date": "Effective date",
     "term_or_expiry": "Term or expiry",
     "termination_notice": "Termination notice",
+    "breach_cure_period": "Breach cure period",
+    "non_renewal_notice": "Non-renewal notice",
     "payment_terms": "Payment terms",
     "governing_law": "Governing law",
 }
@@ -113,80 +115,131 @@ def _key_facts(a: ContractAnalysis, verified: set[str], pages: dict[str, int]) -
 def _compliance(report, withheld: set[str], pages: dict[str, int]):
     if report is None:
         return [], []
+
     lines: list[SummaryLine] = []
-    not_found: list[str] = []
-    review: list[str] = []
-    held: list[str] = []
-    for f in report.findings:
-        if f"compliance:{f.rule_id}" in withheld:
-            held.append(f.rule_name)
-        elif f.status in ("compliant", "non_compliant"):
-            text = f"{'Met' if f.status == 'compliant' else 'Not met'}: {f.rule_name}. {f.detail}."
-            if f.status == "non_compliant" and f.suggested_action:
-                text += f" Suggested: {f.suggested_action}"
-            lines.append(_line(text, f.evidence, pages))
-        elif f.status == "not_found":
-            not_found.append(f.rule_name)
-        else:
-            review.append(f"{f.rule_name}: {f.detail}")
     gaps: list[str] = []
+
+    not_found = 0
+    needs_review = 0
+    withheld_count = 0
+
+    for finding in report.findings:
+        if f"compliance:{finding.rule_id}" in withheld:
+            withheld_count += 1
+            continue
+
+        if finding.status in ("compliant", "non_compliant"):
+            status = "Met" if finding.status == "compliant" else "Not met"
+
+            text = f"{status}: {finding.rule_name}. {finding.detail}."
+
+            if finding.status == "non_compliant" and finding.suggested_action:
+                text += f" Suggested action: {finding.suggested_action}"
+
+            lines.append(_line(text, finding.evidence, pages))
+
+        elif finding.status == "not_found":
+            not_found += 1
+
+        else:
+            needs_review += 1
+
     if not_found:
         gaps.append(
-            "Not found in the retrieved text (this does not mean the contract lacks it; "
-            "a targeted search or manual check is needed): " + "; ".join(not_found)
+            f"{not_found} compliance check(s) could not be confirmed "
+            "from the retrieved text. This does not mean the contract "
+            "fails those checks; a targeted search or manual review is needed."
         )
-    if review:
-        gaps.append("Needs a person to check: " + " | ".join(review))
-    if held:
-        gaps.append("Compliance rules withheld because the fact behind them could not be verified: " + "; ".join(held))
+
+    if needs_review:
+        gaps.append(
+            f"{needs_review} compliance check(s) require human review."
+        )
+
+    if withheld_count:
+        gaps.append(
+            f"{withheld_count} compliance finding(s) were withheld "
+            "because the supporting information could not be verified."
+        )
+
     return lines, gaps
 
 
 def _risk(report, withheld: set[str], pages: dict[str, int]):
     if report is None:
         return None, []
-    # A withheld finding must not add points: treat it as not assessed, then rescore
+
     adjusted = [
-        f.model_copy(update={"outcome": "unassessed", "points": 0})
-        if f"risk:{f.rule_id}" in withheld
-        else f
-        for f in report.findings
+        finding.model_copy(update={"outcome": "unassessed", "points": 0})
+        if f"risk:{finding.rule_id}" in withheld
+        else finding
+        for finding in report.findings
     ]
+
     score = score_risks(adjusted)
+
     lines: list[SummaryLine] = []
-    unassessed: list[str] = []
-    review: list[str] = []
-    for f in adjusted:
-        if f.outcome == "triggered":
-            text = f"{f.rule_name} ({f.category}, {f.severity} severity): {f.detail}."
-            if f.suggested_action:
-                text += f" Suggested: {f.suggested_action}"
-            lines.append(_line(text, f.evidence, pages))
-        elif f.outcome == "unassessed":
-            unassessed.append(f.rule_name)
-        elif f.outcome == "needs_review":
-            review.append(f"{f.rule_name}: {f.detail}")
+    unassessed_count = 0
+    review_count = 0
+
+    for finding in adjusted:
+        if finding.outcome == "triggered":
+            text = (
+                f"{finding.severity.upper()} risk: {finding.rule_name}. "
+                f"{finding.detail}."
+            )
+
+            if finding.suggested_action:
+                text += f" Suggested action: {finding.suggested_action}"
+
+            lines.append(_line(text, finding.evidence, pages))
+
+        elif finding.outcome == "unassessed":
+            unassessed_count += 1
+
+        elif finding.outcome == "needs_review":
+            review_count += 1
 
     if score.level == "not_assessed":
-        note = "No risk rule could be assessed, so no level is given."
+        note = (
+            "A reliable overall risk level could not be determined "
+            "because none of the configured risk checks could be assessed."
+        )
     elif score.complete:
-        note = f"Based on all {score.rules_total} risk rules, using verified items only."
+        note = (
+            f"All {score.rules_total} configured risk checks were assessed "
+            "using verified contract information."
+        )
     else:
         note = (
-            f"Lower bound: only {score.coverage:.0%} of the {score.rules_total} risk rules could be "
-            "assessed using verified items, so the true level could be higher."
+            f"{score.coverage:.0%} of the {score.rules_total} configured "
+            "risk checks were assessed using verified contract information. "
+            "The actual risk may be higher because some checks could not be completed."
         )
-    gaps: list[str] = []
-    if unassessed:
-        gaps.append("Risk rules that could not be assessed (no evidence found or evidence not verified): " + "; ".join(unassessed))
-    if review:
-        gaps.append("Risk rules needing a person to check: " + " | ".join(review))
-    summary = RiskSummary(
-        level=score.level, total_points=score.total_points, coverage=score.coverage,
-        complete=score.complete, note=note, lines=lines,
-    )
-    return summary, gaps
 
+    gaps: list[str] = []
+
+    if unassessed_count:
+        gaps.append(
+            f"{unassessed_count} risk check(s) could not be assessed "
+            "because the required information was unavailable or unverified."
+        )
+
+    if review_count:
+        gaps.append(
+            f"{review_count} risk check(s) require human review."
+        )
+
+    summary = RiskSummary(
+        level=score.level,
+        total_points=score.total_points,
+        coverage=score.coverage,
+        complete=score.complete,
+        note=note,
+        lines=lines,
+    )
+
+    return summary, gaps
 
 def _overview_ok(text: str, feed_text: str, used: set[str], context: BuiltContext) -> bool:
     ctx = BuiltContext(text="", evidence=[e for e in context.evidence if e.label in used], truncated=False)
@@ -196,39 +249,258 @@ def _overview_ok(text: str, feed_text: str, used: set[str], context: BuiltContex
     return numbers_in(_CITE.sub("", text)) <= numbers_in(_CITE.sub("", feed_text))
 
 
-def _template_overview(v: VerificationReport, n_verified: int, risk: RiskSummary | None) -> str:
-    text = (
-        f"Verification result: {v.result.replace('_', ' ')}. "
-        f"{n_verified} extracted items verified; {len(v.withheld_item_ids)} could not be confirmed."
-    )
-    if risk is not None:
-        text += f" Risk level from verified items: {risk.level.replace('_', ' ')}. {risk.note}"
-    return text
+def _template_overview(
+    v: VerificationReport,
+    n_verified: int,
+    risk: RiskSummary | None,
+    key_facts: list[SummaryLine] | None = None,
+) -> str:
+    """Build a short overview from verified contract provisions only."""
 
+    key_facts = key_facts or []
+
+    clauses = [
+        item.text.split(" clause:", 1)[0].strip().lower()
+        for item in key_facts
+        if " clause:" in item.text
+    ]
+
+    clauses = list(dict.fromkeys(clauses))
+
+    if clauses:
+        if len(clauses) == 1:
+            coverage = f"a provision concerning {clauses[0]}"
+        elif len(clauses) == 2:
+            coverage = f"provisions concerning {clauses[0]} and {clauses[1]}"
+        else:
+            coverage = (
+                "provisions concerning "
+                + ", ".join(clauses[:-1])
+                + f" and {clauses[-1]}"
+            )
+
+        return (
+            "The verified information identifies an agreement containing "
+            f"{coverage}. The specific contractual terms and responsibilities "
+            "are outlined in the key points below."
+        )
+
+    if key_facts:
+        return (
+            "The document contains verified contractual information. "
+            "The available details are presented in the key points below."
+        )
+
+    return (
+        "A detailed summary could not be established from the verified "
+        "information available. Please review the items requiring confirmation."
+    )
+
+def _deduplicate_lines(lines: list[SummaryLine]) -> list[SummaryLine]:
+    """Remove exact duplicate text while preserving all evidence citations."""
+    unique: dict[str, SummaryLine] = {}
+
+    for line in lines:
+        key = " ".join(line.text.split()).casefold()
+
+        if key not in unique:
+            unique[key] = line
+            continue
+
+        existing = unique[key]
+        citations = list(dict.fromkeys(
+            existing.citations + line.citations
+        ))
+
+        unique[key] = existing.model_copy(
+            update={"citations": citations}
+        )
+
+    return list(unique.values())
+
+def _overview_for_report(report: SummaryReport) -> str:
+    """Replace internal evidence labels with page references in the overview."""
+    page_by_label: dict[str, int] = {}
+
+    lines = list(report.key_facts) + list(report.compliance) + list(report.suggestions)
+    if report.risk is not None:
+        lines.extend(report.risk.lines)
+
+    for line in lines:
+        for citation in line.citations:
+            match = re.fullmatch(r"(E\d+)\s+p\.(\d+)", citation.strip())
+            if match:
+                page_by_label.setdefault(match.group(1), int(match.group(2)))
+
+    def replace_citation(match: re.Match[str]) -> str:
+        label = match.group(1)
+        page = page_by_label.get(label)
+        return f"(Page {page})" if page is not None else ""
+
+    overview = re.sub(r"\[(E\d+)\]", replace_citation, report.overview)
+    overview = re.sub(r"[ \t]{2,}", " ", overview)
+    overview = re.sub(r"\s+([,.;])", r"\1", overview)
+    return overview.strip()
+
+def _reader_facing_gap(item: str) -> str | None:
+    """Convert internal workflow diagnostics into safe, useful report language."""
+    text = item.casefold()
+
+    if "recommendations could not be generated" in text:
+        return "Recommendations could not be generated for this document."
+
+    if "withheld as suspicious" in text:
+        return (
+            "Some document or reference passages were excluded because they "
+            "were flagged as suspicious. The analysis does not rely on those passages."
+        )
+
+    if "step failed" in text and "results are missing" in text:
+        return (
+            "Some analysis results could not be completed and are not included "
+            "in this report."
+        )
+
+    if "automated safety check" in text or "output guardrail" in text:
+        return (
+            "Some automated checks required parts of the analysis to be "
+            "corrected or excluded."
+        )
+
+    return item
 
 def render_markdown(r: SummaryReport) -> str:
     def fmt(line: SummaryLine) -> str:
-        cites = f" [{'; '.join(line.citations)}]" if line.citations else ""
-        return f"- {line.text}{cites}"
+        page_numbers = []
 
-    out = ["## Overview", r.overview, ""]
-    for title, lines in (("Key facts", r.key_facts), ("Compliance", r.compliance)):
-        if lines:
-            out += [f"## {title}", *[fmt(x) for x in lines], ""]
-    if r.risk is not None:
+        for citation in line.citations:
+            match = re.search(r"\bp\.(\d+)", citation)
+            if match:
+                page = int(match.group(1))
+                if page not in page_numbers:
+                    page_numbers.append(page)
+
+        suffix = ""
+        if page_numbers:
+            pages = ", ".join(str(page) for page in page_numbers)
+            suffix = f" (Page {pages})"
+
+        return f"- {line.text}{suffix}"
+
+    out = [
+        "## Document summary",
+        _overview_for_report(r),
+        "",
+    ]
+
+    if r.key_facts:
+        facts = _deduplicate_lines(r.key_facts)
+
+        parties = [
+            x for x in facts if x.text.startswith("Party:")
+        ]
+
+        commercial = [
+            x for x in facts
+            if x.text.startswith((
+                "Effective date:",
+                "Term or expiry:",
+                "Termination notice:",
+                "Breach cure period:",
+                "Non-renewal notice:",
+                "Payment terms:",
+                "Governing law:",
+            ))
+        ]
+
+        clauses = [
+            x for x in facts
+            if " clause:" in x.text
+        ]
+
+        obligations = [
+            x for x in facts
+            if x.text.startswith("Obligation of ")
+        ]
+
+        categorized = parties + commercial + clauses + obligations
+        other = [x for x in facts if x not in categorized]
+
+        out += ["## Key points", ""]
+
+        groups = [
+            ("Parties", parties),
+            ("Commercial and legal terms", commercial),
+            ("Important contract provisions", clauses),
+            ("Responsibilities and obligations", obligations),
+            ("Other verified details", other),
+        ]
+
+        for heading, items in groups:
+            if items:
+                out += [
+                    f"### {heading}",
+                    *[fmt(x) for x in items],
+                    "",
+                ]
+
+    if r.compliance:
         out += [
-            "## Risk",
-            f"Level: {r.risk.level.replace('_', ' ')} ({r.risk.total_points} points). {r.risk.note}",
-            *[fmt(x) for x in r.risk.lines],
+            "## Compliance findings",
+            *[fmt(x) for x in _deduplicate_lines(r.compliance)],
             "",
         ]
-    if r.suggestions:
-        out += ["## Suggested risks for human review (unverified suggestions)", *[fmt(x) for x in r.suggestions], ""]
-    if r.could_not_confirm:
-        out += ["## Could not confirm", *[f"- {g}" for g in r.could_not_confirm], ""]
-    out.append(f"_{r.disclaimer}_")
-    return "\n".join(out)
 
+    if r.risk is not None:
+        out += [
+            "## Risk assessment",
+            f"**Overall level:** {r.risk.level.replace('_', ' ').title()}",
+            r.risk.note,
+        ]
+
+        if r.risk.lines:
+            out += [
+                *[fmt(x) for x in _deduplicate_lines(r.risk.lines)]
+            ]
+
+        out.append("")
+
+    if r.suggestions or r.could_not_confirm:
+        out += [
+            "## Items requiring review",
+            "",
+        ]
+
+        if r.suggestions:
+            out += [
+                "### Potential issues to investigate",
+                "_These are unverified suggestions, not confirmed contract risks._",
+                *[fmt(x) for x in _deduplicate_lines(r.suggestions)],
+                "",
+            ]
+
+        if r.could_not_confirm:
+            reader_gaps = [
+                _reader_facing_gap(item)
+                for item in r.could_not_confirm
+            ]
+            reader_gaps = list(dict.fromkeys(
+                item for item in reader_gaps if item
+            ))
+
+            if reader_gaps:
+                out += [
+                    "### Information requiring confirmation",
+                    *[f"- {item}" for item in reader_gaps],
+                    "",
+                ]
+
+    out += [
+        "## Disclaimer",
+        r.disclaimer,
+    ]
+
+    return "\n".join(out)
 
 class SummaryAgent(BaseAgent[SummaryInput, SummaryReport]):
     name = "summary"
@@ -264,7 +536,10 @@ class SummaryAgent(BaseAgent[SummaryInput, SummaryReport]):
         issue_gaps = [i.detail for i in v.issues if i.code not in REDUNDANT_ISSUES]
         gaps = _item_gaps(v, data.analysis) + comp_gaps + risk_gaps + issue_gaps
 
-        overview, source = _template_overview(v, len(verified), risk), "template"
+        overview, source = (
+            _template_overview(v, len(verified), risk, key_facts),
+            "template",
+        )
         cited = (key_facts + comp_lines + (risk.lines if risk else []))[:MAX_FEED_LINES]
         used = {c.split()[0] for line in cited for c in line.citations}
 

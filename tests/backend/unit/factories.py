@@ -19,7 +19,9 @@ TEXTS = [
     "This Agreement is governed by the laws of India.",
     "Either party may terminate this Agreement on thirty (30) days written notice. "
     "The initial term of this Agreement is twelve (12) months. "
-    "The Supplier shall keep all Client data confidential.",
+    "The Supplier shall keep all Client data confidential. "
+    "If either party materially breaches this Agreement, it has fifteen (15) days after written notice to cure the breach. "
+    "This Agreement automatically renews for successive terms unless either party gives thirty (30) days written notice of non-renewal.",
     "The Client shall pay all invoices within 45 days of receipt. "
     "Interest accrues on late payments after thirty (30) days from the due date.",
 ]
@@ -59,6 +61,8 @@ def good_analysis(**override) -> ContractAnalysis:
         effective_date=fact("1 March 2026", "E1", "effective 1 March 2026"),
         term_or_expiry=fact("twelve (12) months", "E2", "initial term of this Agreement is twelve (12) months"),
         termination_notice=fact("thirty (30) days", "E2", "on thirty (30) days written notice"),
+        breach_cure_period=fact("fifteen (15) days", "E2", "fifteen (15) days after written notice to cure the breach"),
+        non_renewal_notice=fact("thirty (30) days", "E2", "thirty (30) days written notice of non-renewal"),
         payment_terms=fact("45 days", "E3", "pay all invoices within 45 days"),
         governing_law=fact("India", "E1", "governed by the laws of India"),
         clauses=[

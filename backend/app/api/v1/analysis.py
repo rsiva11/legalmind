@@ -32,7 +32,11 @@ async def create_job(
             raise HTTPException(status_code=exc.status, detail=exc.message) from None
         withheld = record.withheld_count
     try:
-        return await orchestrator.submit(body, document_withheld_count=withheld)
+        return await orchestrator.submit(
+            body,
+            document_withheld_count=withheld,
+            initiator_id=actor.actor_id,
+        )
     except GuardrailBlocked as exc:
         raise HTTPException(status_code=400, detail=exc.message) from None
     except RoutingError as exc:

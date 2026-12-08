@@ -58,15 +58,44 @@ def test_two_failures_raise_without_echoing_output(monkeypatch):
     assert not isinstance(exc.value, so.OutputTruncated)
     assert "2 attempts" in str(exc.value) and "nope" not in str(exc.value) and len(calls) == 2
 
+def test_truncated_reply_retries_with_larger_budget(monkeypatch):
+    calls = script(
+        monkeypatch,
+        [
+            reply('{"days":', finish="length", completion=100),
+            reply('{"days": 4}'),
+        ],
+    )
 
-def test_truncated_reply_stops_immediately(monkeypatch):
-    calls = script(monkeypatch, [reply("", finish="length", completion=3000)])
-    with pytest.raises(so.OutputTruncated) as exc:
-        run()
-    assert isinstance(exc.value, so.StructuredOutputError) and len(calls) == 1
+    assert run(max_tokens=100) == Facts(days=4)
+    assert len(calls) == 2
 
-    script(monkeypatch, [reply('{"days": 4}', finish="length")])  # complete JSON at the limit is still accepted
-    assert run() == Facts(days=4)
+    assert calls[0][1]["max_tokens"] == 100
+    assert calls[1][1]["max_tokens"] == 150
+
+    retry = calls[1][0]
+    assert retry[-1]["role"] == "user"
+    assert "COMPLETE JSON object" in retry[-1]["content"]
+    assert not any(
+        message.get("content") == '{"days":'
+        for message in retry
+    )
+
+
+def test_truncated_reply_exhausting_retries_fails_safely(monkeypatch):
+    calls = script(
+        monkeypatch,
+        [
+            reply('{"days":', finish="length", completion=100),
+            reply('{"days":', finish="length", completion=150),
+        ],
+    )
+
+    with pytest.raises(so.OutputTruncated):
+        run(max_tokens=100)
+
+    assert len(calls) == 2
+    assert [call[1]["max_tokens"] for call in calls] == [100, 150]
 
 
 def test_diagnostics_are_logged_without_values(monkeypatch, caplog):

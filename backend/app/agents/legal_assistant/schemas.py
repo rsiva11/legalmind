@@ -7,7 +7,7 @@ from app.schemas.knowledge import KnowledgeCitation
 
 
 class LegalQuestionInput(BaseModel):
-    question: str = Field(min_length=3, max_length=2000)
+    question: str = Field(min_length=1, max_length=2000)
     knowledge: ResearchResult | None = None
 
 
@@ -17,7 +17,7 @@ class LegalQuote(BaseModel):
 
 
 class LegalAnswerDraft(BaseModel):
-    """What the LLM produces. Code verifies it before anything is shown."""
+    """What the LLM produces when knowledge passages exist. Code verifies it before anything is shown."""
 
     in_scope: bool = Field(description="True if the question is about contracts or general legal information")
     answered_from_knowledge: bool = Field(description="True only if the <knowledge> passages answer the question")
@@ -26,6 +26,16 @@ class LegalAnswerDraft(BaseModel):
     quotes: list[LegalQuote] = Field(
         default_factory=list, max_length=6, description="Exact words (at most 25) copied from the cited passages"
     )
+    jurisdiction_dependent: bool
+    seek_professional_advice: bool
+
+
+class GeneralLegalDraft(BaseModel):
+    """Used when no knowledge-base passages matched and the question is a general legal concept."""
+
+    in_scope: bool = Field(description="True if the question is about contracts, business terms, or general legal concepts")
+    answer: str = Field(max_length=1500, description="Clear, plain-English general explanation")
+    key_points: list[str] = Field(default_factory=list, max_length=5)
     jurisdiction_dependent: bool
     seek_professional_advice: bool
 
@@ -41,7 +51,7 @@ class LegalAnswer(BaseModel):
     citations: list[KnowledgeCitation] = []
     jurisdiction_dependent: bool = False
     seek_professional_advice: bool = False
-    source: Literal["knowledge_base", "none"] = "knowledge_base"
+    source: Literal["knowledge_base", "llm_general", "none"] = "knowledge_base"
     rejected_reason: str | None = None  # for reviewers and logs, not for end users
     evidence_labels: list[str] = []
     disclaimer: str

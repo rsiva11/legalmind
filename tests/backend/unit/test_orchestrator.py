@@ -42,3 +42,48 @@ def test_unknown_job_is_none():
         assert await orch.get_job("nope") is None
 
     asyncio.run(main())
+
+def test_submit_propagates_initiator_and_rule_scope():
+    async def main():
+        captured_states = []
+
+        async def capture_runner(state, deps=None):
+            captured_states.append(state)
+            state.complete()
+
+        store = FakeStore()
+        orch = Orchestrator(
+            TaskManager(
+                store,
+                runner=capture_runner,
+                max_concurrent=1,
+                timeout_seconds=5,
+            )
+        )
+
+        request = WorkflowRequest(
+            document_id="d1",
+            mode="full_analysis",
+            jurisdiction="IN",
+            contract_type="service_agreement",
+        )
+
+        submission = await orch.submit(
+            request,
+            initiator_id="user-123",
+        )
+
+        await orch.wait_idle()
+
+        assert len(captured_states) == 1
+
+        state = captured_states[0]
+
+        assert state.initiator_id == "user-123"
+        assert state.jurisdiction == "IN"
+        assert state.contract_type == "service_agreement"
+
+        # Internal identity must not appear in the submission response.
+        assert "initiator_id" not in submission.model_dump()
+
+    asyncio.run(main())

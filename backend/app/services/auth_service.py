@@ -45,7 +45,9 @@ class UserStore(Protocol):
     async def create(self, doc: dict) -> None: ...
     async def get_by_id(self, user_id: str) -> dict | None: ...
     async def get_by_email(self, email: str) -> dict | None: ...
-
+    async def list_users(self, limit: int = 50) -> list[dict]: ...
+    async def update_role(self, user_id: str, role: str, is_active: bool | None = None) -> dict | None: ...
+    
 
 class AuthService:
     def __init__(self, store: UserStore, *, now: Callable[[], datetime] = utc_now) -> None:
@@ -99,3 +101,20 @@ class AuthService:
         if doc is None:
             raise AuthError("not_found", status=404)
         return UserResponse.from_record(UserRecord.model_validate(doc))
+
+    async def list_users(self, limit: int = 50) -> list[UserResponse]:
+        docs = await self._store.list_users(limit)
+        return [UserResponse.from_record(UserRecord.model_validate(d)) for d in docs]
+
+    async def update_user_role(
+        self,
+        user_id: str,
+        role: str,
+        *,
+        is_active: bool | None = None,
+        ) -> UserResponse:
+        updated = await self._store.update_role(user_id, role, is_active=is_active)
+        if updated is None:
+            raise AuthError("not_found", status=404)
+        logger.info("User role updated id=%s role=%s", user_id, role)
+        return UserResponse.from_record(UserRecord.model_validate(updated))

@@ -7,7 +7,7 @@ health reports or runtime stats.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -47,6 +47,10 @@ class RuntimeStats:
     verification_failures: int = 0
     retrieval_calls: int = 0
     retrieval_low_scores: int = 0
+    total_prompt_tokens: int = 0
+    total_completion_tokens: int = 0
+    total_estimated_cost_usd: float = 0.0
+    cost_by_model: dict[str, float] = field(default_factory=dict)
 
     @property
     def api_error_rate(self) -> float:

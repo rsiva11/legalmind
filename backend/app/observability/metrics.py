@@ -1,3 +1,4 @@
+
 """Core OpenTelemetry metrics for LegalMind.
 
 Security rule: Record only non-sensitive metadata labels (endpoint, model,
@@ -11,6 +12,7 @@ from dataclasses import dataclass
 
 from opentelemetry.metrics import Counter, Histogram
 
+from app.llm.model_config import calculate_cost_usd
 from app.observability.monitoring import get_runtime_stats
 from app.observability.opentelemetry import get_meter
 
@@ -128,7 +130,11 @@ def record_request(
     latency_ms: float,
 ) -> None:
     inst = _get_instruments()
-    attrs = {"http.route": endpoint, "http.method": method, "http.status_code": status_code}
+    attrs = {
+        "http.route": endpoint,
+        "http.method": method,
+        "http.status_code": status_code,
+    }
     inst.request_count.add(1, attrs)
     inst.request_latency_ms.record(max(0.0, latency_ms), attrs)
 
@@ -148,14 +154,23 @@ def record_retrieval(
     min_expected_score: float = 0.80,
 ) -> None:
     inst = _get_instruments()
-    attrs = {"retrieval.source_type": source_type, "retrieval.has_hits": hit_count > 0}
+    attrs = {
+        "retrieval.source_type": source_type,
+        "retrieval.has_hits": hit_count > 0,
+    }
     inst.retrieval_latency_ms.record(max(0.0, latency_ms), attrs)
+
     if top_score is not None:
-        inst.retrieval_top_score.record(top_score, {"retrieval.source_type": source_type})
+        inst.retrieval_top_score.record(
+            top_score,
+            {"retrieval.source_type": source_type},
+        )
 
     stats = get_runtime_stats()
     stats.retrieval_calls += 1
-    if hit_count == 0 or (top_score is not None and top_score < min_expected_score):
+    if hit_count == 0 or (
+        top_score is not None and top_score < min_expected_score
+    ):
         stats.retrieval_low_scores += 1
 
 
@@ -170,13 +185,18 @@ def record_llm_usage(
 ) -> None:
     inst = _get_instruments()
     attrs = {"llm.model": model}
+
     inst.llm_latency_ms.record(max(0.0, latency_ms), attrs)
+
     if waited_ms > 0:
         inst.llm_waited_ms.record(waited_ms, attrs)
+
     if prompt_tokens > 0:
         inst.llm_prompt_tokens.add(prompt_tokens, attrs)
+
     if completion_tokens > 0:
         inst.llm_completion_tokens.add(completion_tokens, attrs)
+
     total = max(0, prompt_tokens) + max(0, completion_tokens)
     if total > 0:
         inst.llm_total_tokens.add(total, attrs)
@@ -184,8 +204,31 @@ def record_llm_usage(
     stats = get_runtime_stats()
     stats.llm_calls += 1
     stats.llm_total_latency_ms += max(0.0, latency_ms)
+    stats.total_prompt_tokens += max(0, prompt_tokens)
+    stats.total_completion_tokens += max(0, completion_tokens)
+
+    call_cost = calculate_cost_usd(
+        model,
+        prompt_tokens,
+        completion_tokens,
+    )
+    stats.total_estimated_cost_usd = round(
+        stats.total_estimated_cost_usd + call_cost,
+        6,
+    )
+    stats.cost_by_model[model] = round(
+        stats.cost_by_model.get(model, 0.0) + call_cost,
+        6,
+    )
+
     if error_type:
-        inst.llm_error_count.add(1, {"llm.model": model, "error.type": error_type})
+        inst.llm_error_count.add(
+            1,
+            {
+                "llm.model": model,
+                "error.type": error_type,
+            },
+        )
         stats.llm_errors += 1
 
 
@@ -197,14 +240,17 @@ def record_verification_result(
 ) -> None:
     stats = get_runtime_stats()
     stats.verification_runs += 1
+
     if passed:
         return
 
     stats.verification_failures += 1
     inst = _get_instruments()
     attrs = {"workflow.name": workflow}
+
     if reason:
         attrs["verification.reason"] = reason
+
     inst.verification_failure_count.add(1, attrs)
 
 
@@ -215,6 +261,8 @@ def record_human_review(
 ) -> None:
     inst = _get_instruments()
     attrs = {"review.decision": decision}
+
     if risk_level:
         attrs["risk.level"] = risk_level
+
     inst.human_review_count.add(1, attrs)

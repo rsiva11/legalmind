@@ -28,6 +28,19 @@ from app.services.auth_service import AuthService
 from app.services.document_processor import DocumentProcessor
 from app.services.document_service import DocumentService
 
+from fastapi.middleware.cors import CORSMiddleware
+from app.database.repositories.audit_repository import MongoAuditStore
+from app.services.audit_service import AuditService
+
+from app.core.exceptions import register_exception_handlers
+from app.core.middleware import register_security_middleware
+from app.database.indexes import ensure_indexes
+
+from app.orchestration.workflow import WorkflowDeps
+from app.rule_governance.service import RuleGovernanceService
+from app.knowledge.knowledge_store import MongoKnowledgeBackend
+
+
 setup_logging()
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -43,6 +56,10 @@ async def lifespan(app: FastAPI):
             enable_prometheus=settings.otel_prometheus_enabled,
         )
     await connect_to_mongo()
+    await ensure_indexes()
+    # Ensure the dedicated legal knowledge vector index exists.
+    knowledge_backend = MongoKnowledgeBackend()
+    await knowledge_backend.ensure_index()
     if not configured_keys():
         logger.warning("No valid API keys are configured: every protected endpoint will answer 401")
     if settings.enable_dev_endpoints:
@@ -62,12 +79,27 @@ async def lifespan(app: FastAPI):
 
     job_store, review_store = MongoJobStore(), MongoReviewStore()
     reviews = ReviewService(review_store)
-    orchestrator = Orchestrator(TaskManager(job_store, on_finished=reviews.on_job_finished), reviews=reviews)
+    rule_governance = RuleGovernanceService(
+        auth_service=app.state.auth,
+    )
+
+    workflow_deps = WorkflowDeps(
+        rule_governance=rule_governance,
+    )
+
+    orchestrator = Orchestrator(
+        TaskManager(job_store, on_finished=reviews.on_job_finished),
+        reviews=reviews,
+        workflow_deps=workflow_deps,
+    )
     app.state.job_store = job_store
     app.state.reviews = reviews
     app.state.approvals = ApprovalService(review_store)
     app.state.escalations = EscalationService(review_store)
     app.state.orchestrator = orchestrator
+
+    app.state.audit = AuditService(MongoAuditStore())
+
     await orchestrator.startup()  # marks jobs left running by a previous process as failed
     try:
         yield
@@ -84,7 +116,17 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+register_exception_handlers(app)
+register_security_middleware(app)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Trace-Id", "Content-Disposition"],
+)
 
 @app.middleware("http")
 async def observability_middleware(request: Request, call_next):

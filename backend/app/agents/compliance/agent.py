@@ -9,55 +9,107 @@ from app.agents.compliance.schemas import (
     ReviewedFinding,
 )
 from app.business_logic.compliance_rules import evaluate, load_rules
+from app.rule_governance.fallback import legacy_rule_fallback_allowed
 
 logger = logging.getLogger(__name__)
 
 EXPLAINABLE = ("non_compliant", "needs_review")
-NOT_FOUND_ACTION = "Run a targeted search of the document or review it manually before drawing a conclusion."
-MAX_OUTPUT_TOKENS = 2000
+NOT_FOUND_ACTION = (
+    "Run a targeted search of the document or review it manually "
+    "before drawing a conclusion."
+)
+MAX_OUTPUT_TOKENS = 1200
 
 
 class ComplianceAgent(BaseAgent[ComplianceInput, ComplianceReport]):
     name = "compliance"
-    description = "Evaluates a contract analysis against policy rules and explains the findings"
+    description = (
+        "Evaluates a contract analysis against policy rules "
+        "and explains the findings"
+    )
     input_schema = ComplianceInput
     output_schema = ComplianceReport
 
     async def execute(self, data: ComplianceInput) -> ComplianceReport:
-        rules = data.rules if data.rules is not None else load_rules()
-        findings = evaluate(data.analysis, rules)  # deterministic: statuses are final here
+        if data.rules is not None:
+            rules = data.rules
+        else:
+            if not legacy_rule_fallback_allowed():
+                raise RuntimeError(
+                    "Governed compliance rules are required"
+                )
 
-        to_explain = [f for f in findings if f.status in EXPLAINABLE]
+            rules = load_rules()
+
+        # Deterministic: statuses are final here.
+        findings = evaluate(data.analysis, rules)
+
+        to_explain = [
+            finding
+            for finding in findings
+            if finding.status in EXPLAINABLE
+        ]
+
         explanations = {}
+
         if to_explain:
             draft = await self.ask_structured(
                 build_messages(to_explain),
                 ComplianceExplanationDraft,
                 max_tokens=MAX_OUTPUT_TOKENS,
             )
-            allowed = {f.rule_id for f in to_explain}
-            explanations = {e.rule_id: e for e in draft.explanations if e.rule_id in allowed}
+
+            allowed = {
+                finding.rule_id
+                for finding in to_explain
+            }
+
+            explanations = {
+                explanation.rule_id: explanation
+                for explanation in draft.explanations
+                if explanation.rule_id in allowed
+            }
+
             missing = allowed - explanations.keys()
+
             if missing:
-                logger.warning("Compliance agent: %d findings got no explanation", len(missing))
+                logger.warning(
+                    "Compliance agent: %d findings got no explanation",
+                    len(missing),
+                )
 
         reviewed: list[ReviewedFinding] = []
-        for f in findings:
-            e = explanations.get(f.rule_id)
-            action = e.suggested_action if e else None
-            if f.status == "not_found":
+
+        for finding in findings:
+            explanation = explanations.get(finding.rule_id)
+
+            action = (
+                explanation.suggested_action
+                if explanation
+                else None
+            )
+
+            if finding.status == "not_found":
                 action = NOT_FOUND_ACTION
+
             reviewed.append(
                 ReviewedFinding(
-                    **f.model_dump(),
-                    explanation=e.explanation if e else None,
+                    **finding.model_dump(),
+                    explanation=(
+                        explanation.explanation
+                        if explanation
+                        else None
+                    ),
                     suggested_action=action,
                 )
             )
 
         counts: dict[str, int] = {}
-        for f in reviewed:
-            counts[f.status] = counts.get(f.status, 0) + 1
+
+        for finding in reviewed:
+            counts[finding.status] = (
+                counts.get(finding.status, 0) + 1
+            )
 
         return ComplianceReport(
             document_id=data.document_id,

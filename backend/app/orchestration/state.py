@@ -1,7 +1,7 @@
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field,ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.agents.base_agent import AgentResult
 from app.agents.compliance.schemas import ComplianceReport
@@ -30,6 +30,26 @@ class WorkflowRequest(BaseModel):
     document_id: str | None = Field(None, min_length=1, max_length=100)
     mode: Workflow | None = None
 
+    jurisdiction: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z]{2}$",
+        description="Two-letter uppercase jurisdiction code, for example IN",
+    )
+
+    contract_type: str | None = Field(
+        default=None,
+        pattern=r"^[a-z][a-z0-9_]{1,63}$",
+        description="Contract type identifier, for example service_agreement",
+    )
+
+    @model_validator(mode="after")
+    def validate_rule_scope(self):
+        if (self.jurisdiction is None) != (self.contract_type is None):
+            raise ValueError(
+                "jurisdiction and contract_type must be provided together"
+            )
+        return self
+
 
 class RouteDecision(BaseModel):
     workflow: Workflow
@@ -49,6 +69,18 @@ class WorkflowState(BaseModel):
     request_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     workflow: Workflow
     document_id: str | None = None
+
+    # Rule-selection context supplied by the analysis request.
+    jurisdiction: str | None = None
+    contract_type: str | None = None
+
+    # Internal audit identity supplied by the authenticated API layer.
+    # Never accept this field through WorkflowRequest.
+    initiator_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+    )
     question: str | None = Field(None, exclude=True)  # raw question: used in memory, never stored
     question_masked: str | None = None  # what is stored: personal identifiers removed
     status: Literal["running", "completed", "failed"] = "running"
@@ -68,6 +100,8 @@ class WorkflowState(BaseModel):
     risk: RiskReport | None = None
     verification: VerificationReport | None = None
     summary: SummaryReport | None = None
+    # Internal audit record; not part of the released user-facing result.
+    rule_provenance: dict[str, Any] | None = None
 
     # Placeholder until Phase 9/10 (escalation and human review)
     needs_human_review: bool = False
@@ -76,13 +110,23 @@ class WorkflowState(BaseModel):
     recommendations: list[Recommendation] = []
 
     @classmethod
-    def start(cls, request: WorkflowRequest, decision: RouteDecision) -> "WorkflowState":
+    def start(
+        cls,
+        request: WorkflowRequest,
+        decision: RouteDecision,
+        *,
+        initiator_id: str | None = None,
+    ) -> "WorkflowState":
         question = request.question.strip() if request.question else None
         uses_document = decision.workflow != "legal_question"
+
         return cls(
             workflow=decision.workflow,
             document_id=request.document_id if uses_document else None,
             question=question,
+            jurisdiction=request.jurisdiction,
+            contract_type=request.contract_type,
+            initiator_id=initiator_id,
         )
 
     @property

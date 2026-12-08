@@ -11,6 +11,8 @@ from app.ingestion.ingestion_pipeline import ingest_document
 from app.knowledge import vector_store
 from app.utils.time_utils import utc_now
 
+from app.observability.tracing import trace_async_span
+
 logger = logging.getLogger(__name__)
 
 # Matched against the fixed messages raised by our own ingestion code, never against library text
@@ -78,26 +80,45 @@ class DocumentProcessor:
         task.add_done_callback(self._tasks.discard)
 
     async def process(self, document_id: str) -> None:
-        async with self._sem:  # waiting here is "uploaded"
-            try:
-                doc = await self._store.get(document_id)
-            except Exception as exc:
-                logger.error("Could not load document %s: %s", document_id, type(exc).__name__)
-                return
-            if doc is None or doc.get("status") != "uploaded":
-                return
-            await self._update(document_id, status="processing")
-            try:
-                await self._run(document_id, doc)
-            except ProcessingFailure as failure:
-                await self._fail(document_id, failure.code)
-            except asyncio.CancelledError:
-                await self._fail(document_id, "server_restarted")
-                raise
-            except Exception as exc:
-                code = classify_error(exc)
-                logger.error("Document processing failed id=%s code=%s (%s)", document_id, code, type(exc).__name__)
-                await self._fail(document_id, code)
+        async with trace_async_span(
+            "document.process",
+            attributes={"document.id": document_id},
+        ):
+            async with self._sem:  # waiting here is "uploaded"
+                try:
+                    doc = await self._store.get(document_id)
+                except Exception as exc:
+                    logger.error(
+                        "Could not load document %s: %s",
+                        document_id,
+                        type(exc).__name__,
+                    )
+                    return
+
+                if doc is None or doc.get("status") != "uploaded":
+                    return
+
+                await self._update(document_id, status="processing")
+
+                try:
+                    await self._run(document_id, doc)
+
+                except ProcessingFailure as failure:
+                    await self._fail(document_id, failure.code)
+
+                except asyncio.CancelledError:
+                    await self._fail(document_id, "server_restarted")
+                    raise
+
+                except Exception as exc:
+                    code = classify_error(exc)
+                    logger.error(
+                        "Document processing failed id=%s code=%s (%s)",
+                        document_id,
+                        code,
+                        type(exc).__name__,
+                    )
+                    await self._fail(document_id, code)
 
     async def _run(self, document_id: str, doc: dict) -> None:
         path = stored_path(document_id, doc["extension"])

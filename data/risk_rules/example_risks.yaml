@@ -11,11 +11,11 @@
   severity: medium
 
 - id: RK-002
-  name: Short termination notice
+  name: Short non-renewal notice
   category: operational
   source: "EXAMPLE criteria (replace with your own)"
   check: duration_at_least
-  field: termination_notice
+  field: non_renewal_notice
   value: { amount: 30, unit: days }
   points: 25
   severity: high

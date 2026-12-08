@@ -9,44 +9,88 @@ from app.agents.risk.schemas import (
     RiskInput,
     RiskReport,
 )
-from app.business_logic.risk_rules import evaluate_risks, load_risk_rules
+from app.business_logic.risk_rules import (
+    evaluate_risks,
+    load_risk_rules,
+)
 from app.business_logic.scoring_engine import score_risks
+from app.rule_governance.fallback import legacy_rule_fallback_allowed
 from app.schemas.document import BuiltContext
 from app.utils.text_utils import good_refs, norm
 
 logger = logging.getLogger(__name__)
 
 EXPLAINABLE = ("triggered", "needs_review")
-UNASSESSED_ACTION = "Not enough evidence to assess this risk. Run a targeted search or review the document manually."
-MAX_OUTPUT_TOKENS = 2500
+
+UNASSESSED_ACTION = (
+    "Not enough evidence to assess this risk. "
+    "Run a targeted search or review the document manually."
+)
+
+MAX_OUTPUT_TOKENS = 1200
 
 
 def _ground_candidates(
-    candidates: list[CandidateRisk], context: BuiltContext
+    candidates: list[CandidateRisk],
+    context: BuiltContext,
 ) -> tuple[list[CandidateRisk], int]:
-    lookup = {e.label: norm(e.text) for e in context.evidence}
+    lookup = {
+        evidence.label: norm(evidence.text)
+        for evidence in context.evidence
+    }
+
     kept: list[CandidateRisk] = []
-    for c in candidates:
-        refs = good_refs(c.evidence, lookup)
+
+    for candidate in candidates:
+        refs = good_refs(candidate.evidence, lookup)
+
         if refs:
-            kept.append(c.model_copy(update={"evidence": refs}))
+            kept.append(
+                candidate.model_copy(
+                    update={"evidence": refs}
+                )
+            )
+
     return kept, len(candidates) - len(kept)
 
 
 class RiskAgent(BaseAgent[RiskInput, RiskReport]):
     name = "risk"
-    description = "Scores contract risks with deterministic rules and explains them"
+    description = (
+        "Scores contract risks with deterministic rules "
+        "and explains them"
+    )
     input_schema = RiskInput
     output_schema = RiskReport
 
     async def execute(self, data: RiskInput) -> RiskReport:
-        rules = data.rules if data.rules is not None else load_risk_rules()
-        findings = evaluate_risks(data.analysis, rules)  # deterministic: final
-        score = score_risks(findings)  # deterministic: final
+        if data.rules is not None:
+            rules = data.rules
+        else:
+            if not legacy_rule_fallback_allowed():
+                raise RuntimeError(
+                    "Governed risk rules are required"
+                )
 
-        to_explain = [f for f in findings if f.outcome in EXPLAINABLE]
-        ctx = data.context
-        use_candidates = data.include_candidates and ctx is not None and bool(ctx.evidence)
+            rules = load_risk_rules()
+
+        # Deterministic: final.
+        findings = evaluate_risks(data.analysis, rules)
+        score = score_risks(findings)
+
+        to_explain = [
+            finding
+            for finding in findings
+            if finding.outcome in EXPLAINABLE
+        ]
+
+        context = data.context
+
+        use_candidates = (
+            data.include_candidates
+            and context is not None
+            and bool(context.evidence)
+        )
 
         explanations = {}
         candidates: list[CandidateRisk] = []
@@ -54,29 +98,67 @@ class RiskAgent(BaseAgent[RiskInput, RiskReport]):
 
         if to_explain or use_candidates:
             draft = await self.ask_structured(
-                build_messages(to_explain, ctx.text if use_candidates else None),
+                build_messages(
+                    to_explain,
+                    context.text if use_candidates else None,
+                ),
                 RiskDraft,
                 max_tokens=MAX_OUTPUT_TOKENS,
             )
-            allowed = {f.rule_id for f in to_explain}
-            explanations = {e.rule_id: e for e in draft.explanations if e.rule_id in allowed}
-            if allowed - explanations.keys():
-                logger.warning("Risk agent: %d findings got no explanation", len(allowed - explanations.keys()))
+
+            allowed = {
+                finding.rule_id
+                for finding in to_explain
+            }
+
+            explanations = {
+                explanation.rule_id: explanation
+                for explanation in draft.explanations
+                if explanation.rule_id in allowed
+            }
+
+            missing = allowed - explanations.keys()
+
+            if missing:
+                logger.warning(
+                    "Risk agent: %d findings got no explanation",
+                    len(missing),
+                )
+
             if use_candidates:
-                candidates, dropped = _ground_candidates(draft.candidates, ctx)
+                candidates, dropped = _ground_candidates(
+                    draft.candidates,
+                    context,
+                )
+
                 if dropped:
-                    logger.warning("Risk agent dropped %d unverified candidates", dropped)
+                    logger.warning(
+                        "Risk agent dropped %d unverified candidates",
+                        dropped,
+                    )
 
         reviewed = []
-        for f in findings:
-            e = explanations.get(f.rule_id)
-            action = e.suggested_action if e else None
-            if f.outcome == "unassessed":
+
+        for finding in findings:
+            explanation = explanations.get(finding.rule_id)
+
+            action = (
+                explanation.suggested_action
+                if explanation
+                else None
+            )
+
+            if finding.outcome == "unassessed":
                 action = UNASSESSED_ACTION
+
             reviewed.append(
                 ReviewedRisk(
-                    **f.model_dump(),
-                    explanation=e.explanation if e else None,
+                    **finding.model_dump(),
+                    explanation=(
+                        explanation.explanation
+                        if explanation
+                        else None
+                    ),
                     suggested_action=action,
                 )
             )

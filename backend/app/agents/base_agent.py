@@ -46,7 +46,7 @@ class BaseAgent(ABC, Generic[InT, OutT]):
     async def run(self, data: InT) -> AgentResult:
         """Standard entry point: validate, execute, validate, record metadata."""
         start = time.perf_counter()
-        before = self._usage_snapshot()
+        agent_usage, usage_token = token_manager.start_agent_tracking()
         output: OutT | None = None
         error_type: str | None = None
 
@@ -66,13 +66,18 @@ class BaseAgent(ABC, Generic[InT, OutT]):
                 logger.debug("Agent %s failure details", self.name, exc_info=True)
 
             duration_ms = int((time.perf_counter() - start) * 1000)
-            usage = self._usage_since(before)
+            usage = AgentUsage(
+                llm_calls=agent_usage.calls,
+                prompt_tokens=agent_usage.prompt_tokens,
+                completion_tokens=agent_usage.completion_tokens,
+            )
             status: Literal["ok", "failed"] = "failed" if error_type else "ok"
             span.set_attribute("agent.status", status)
             span.set_attribute("agent.duration_ms", duration_ms)
             span.set_attribute("agent.llm_calls", usage.llm_calls)
             span.set_attribute("agent.tokens", usage.prompt_tokens + usage.completion_tokens)
 
+        token_manager.stop_agent_tracking(usage_token)
         logger.info(
             "Agent %s status=%s duration_ms=%d llm_calls=%d tokens=%d",
             self.name,
@@ -99,16 +104,3 @@ class BaseAgent(ABC, Generic[InT, OutT]):
         self, messages: list[dict[str, str]], schema: type[SchemaT], **kwargs
     ) -> SchemaT:
         return await chat_structured(messages, schema, **kwargs)
-
-    @staticmethod
-    def _usage_snapshot() -> tuple[int, int, int]:
-        t = token_manager.get_tracker()
-        return (t.calls, t.prompt_tokens, t.completion_tokens) if t else (0, 0, 0)
-
-    def _usage_since(self, before: tuple[int, int, int]) -> AgentUsage:
-        calls, prompt, completion = self._usage_snapshot()
-        return AgentUsage(
-            llm_calls=calls - before[0],
-            prompt_tokens=prompt - before[1],
-            completion_tokens=completion - before[2],
-        )

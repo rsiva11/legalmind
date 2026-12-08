@@ -125,3 +125,80 @@ def test_question_is_not_persisted():
     dumped = state.model_dump(mode="json")
     assert "question" not in dumped and dumped["question_masked"] is None
     assert "ABCPE1234F" not in str(dumped)
+
+def test_workflow_request_accepts_complete_rule_scope():
+    req = WorkflowRequest(
+        document_id="d1",
+        mode="full_analysis",
+        jurisdiction="IN",
+        contract_type="service_agreement",
+    )
+
+    assert req.jurisdiction == "IN"
+    assert req.contract_type == "service_agreement"
+
+
+def test_workflow_request_rejects_incomplete_rule_scope():
+    with pytest.raises(ValidationError):
+        WorkflowRequest(
+            document_id="d1",
+            mode="full_analysis",
+            jurisdiction="IN",
+        )
+
+    with pytest.raises(ValidationError):
+        WorkflowRequest(
+            document_id="d1",
+            mode="full_analysis",
+            contract_type="service_agreement",
+        )
+
+
+def test_workflow_request_rejects_invalid_rule_scope():
+    with pytest.raises(ValidationError):
+        WorkflowRequest(
+            document_id="d1",
+            mode="full_analysis",
+            jurisdiction="india",
+            contract_type="service_agreement",
+        )
+
+    with pytest.raises(ValidationError):
+        WorkflowRequest(
+            document_id="d1",
+            mode="full_analysis",
+            jurisdiction="IN",
+            contract_type="Service Agreement",
+        )
+
+
+def test_state_start_preserves_rule_scope_and_initiator():
+    req = WorkflowRequest(
+        document_id="d1",
+        mode="full_analysis",
+        jurisdiction="IN",
+        contract_type="service_agreement",
+    )
+
+    state = WorkflowState.start(
+        req,
+        route(req),
+        initiator_id="user-123",
+    )
+
+    assert state.jurisdiction == "IN"
+    assert state.contract_type == "service_agreement"
+    assert state.initiator_id == "user-123"
+
+
+def test_state_start_remains_backward_compatible():
+    req = WorkflowRequest(
+        document_id="d1",
+        mode="full_analysis",
+    )
+
+    state = WorkflowState.start(req, route(req))
+
+    assert state.initiator_id is None
+    assert state.jurisdiction is None
+    assert state.contract_type is None

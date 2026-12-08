@@ -17,6 +17,8 @@ ClauseType = Literal[
     "intellectual_property",
     "force_majeure",
     "data_protection",
+    "warranties",
+    "notices",
 ]
 
 
@@ -60,10 +62,37 @@ class ContractExtraction(BaseModel):
     effective_date: ExtractedFact | None = None
     term_or_expiry: ExtractedFact | None = None
     termination_notice: ExtractedFact | None = None
+    breach_cure_period: ExtractedFact | None = None
+    non_renewal_notice: ExtractedFact | None = None
     payment_terms: ExtractedFact | None = None
     governing_law: ExtractedFact | None = None
-    clauses: list[ExtractedClause] = Field(default_factory=list, max_length=15)
+    clauses: list[ExtractedClause] = Field(default_factory=list, max_length=20)
     obligations: list[Obligation] = Field(default_factory=list, max_length=15)
+
+class ContractFactsExtraction(BaseModel):
+    parties: list[Party] = Field(default_factory=list, max_length=10)
+
+    effective_date: ExtractedFact | None = None
+    term_or_expiry: ExtractedFact | None = None
+    termination_notice: ExtractedFact | None = None
+    breach_cure_period: ExtractedFact | None = None
+    non_renewal_notice: ExtractedFact | None = None
+    payment_terms: ExtractedFact | None = None
+    governing_law: ExtractedFact | None = None
+
+
+class ContractClausesExtraction(BaseModel):
+    clauses: list[ExtractedClause] = Field(
+        default_factory=list,
+        max_length=20,
+    )
+
+
+class ContractObligationsExtraction(BaseModel):
+    obligations: list[Obligation] = Field(
+        default_factory=list,
+        max_length=15,
+    )
 
 
 class ContractAnalysisInput(BaseModel):

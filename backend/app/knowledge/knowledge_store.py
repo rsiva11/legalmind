@@ -43,14 +43,35 @@ class MongoKnowledgeBackend:
         await col.create_search_index(model)
         logger.info("Created knowledge index %s (builds in background)", s.knowledge_vector_index_name)
 
-    async def replace_source(self, source_id: str, docs: list[dict]) -> int:
-        col = self._col()
-        await col.delete_many({"source_id": source_id})
-        if not docs:
-            return 0
-        result = await col.insert_many(docs)
-        return len(result.inserted_ids)
 
+    async def replace_source(self, source_id: str, docs: list[dict]) -> int:
+        """Atomically replace one source while preserving its old version on failure."""
+        col = self._col()
+
+        if any(doc.get("source_id") != source_id for doc in docs):
+            raise ValueError(
+                "All documents must belong to the source being replaced"
+            )
+
+        async with col.database.client.start_session() as session:
+            async with await session.start_transaction():
+                await col.delete_many(
+                    {"source_id": source_id},
+                    session=session,
+                )
+
+                if not docs:
+                    return 0
+
+                result = await col.insert_many(
+                    docs,
+                    session=session,
+                )
+
+                return len(result.inserted_ids)
+
+
+    
     async def search(self, vector: list[float], limit: int, source_ids: list[str]) -> list[dict]:
         s = get_settings()
         pipeline = [

@@ -8,7 +8,7 @@ from app.schemas.knowledge import KnowledgePassage, SourceRef
 
 
 class ResearchInput(BaseModel):
-    question: str = Field(min_length=3, max_length=2000)
+    question: str = Field(min_length=1, max_length=2000)
 
 
 class ResearchResult(BaseModel):

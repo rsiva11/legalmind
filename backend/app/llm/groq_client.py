@@ -83,7 +83,12 @@ async def chat(
                 waited_ms=waited_ms,
                 error_type=type(exc).__name__,
             )
-            logger.error("Groq call failed (model=%s): %s", model_name, type(exc).__name__)
+            logger.error(
+                "Groq call failed (model=%s, error_type=%s, status_code=%s)",
+                model_name,
+                type(exc).__name__,
+                getattr(exc, "status_code", None),
+            )
             raise
 
         latency_ms = int((time.perf_counter() - start) * 1000)

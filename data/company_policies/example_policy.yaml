@@ -1,10 +1,10 @@
 # EXAMPLE rules for development only. These are NOT legal or regulatory requirements.
 # Replace with your real company policy, with a real source on each rule.
 - id: EX-001
-  name: Termination notice of at least 30 days
+  name: Non-renewal notice of at least 30 days
   source: "EXAMPLE policy (replace with your real policy)"
   check: duration_at_least
-  field: termination_notice
+  field: non_renewal_notice
   value: { amount: 30, unit: days }
   severity: high
 

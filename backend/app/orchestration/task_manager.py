@@ -122,6 +122,15 @@ class TaskManager:
             job.status = "failed"
             cancelled = True
 
+        except Exception as exc:
+            logger.exception(
+                "Unexpected job runner failure (type=%s)",
+                type(exc).__name__,
+            )
+            state.record_error("runner", type(exc).__name__)
+            job.status = "failed"
+
+
         job.finished_at = utc_now()
         job.failed_step = state.failed_step
         job.result = state

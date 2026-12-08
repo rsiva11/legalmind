@@ -38,7 +38,7 @@ def test_example_rules_load():
 
 def test_scenario_compliant():
     a = analysis(
-        termination_notice=fact("thirty (30) days"),
+        non_renewal_notice=fact("thirty (30) days"),
         payment_terms=fact("45 days"),
         clauses=[clause("confidentiality")],
     )
@@ -50,7 +50,7 @@ def test_scenario_compliant():
 
 def test_scenario_violations():
     a = analysis(
-        termination_notice=fact("15 days"),
+        non_renewal_notice=fact("15 days"),
         payment_terms=fact("ninety (90) days"),
         governing_law=fact("the laws of New York"),
     )
@@ -62,7 +62,7 @@ def test_scenario_violations():
 
 def test_scenario_needs_review():
     a = analysis(
-        termination_notice=fact("ten business days"),
+        non_renewal_notice=fact("ten business days"),
         payment_terms=fact("thirty days or sixty days"),
         governing_law=fact("India"),
     )
@@ -77,7 +77,7 @@ def test_missing_evidence_is_not_a_failure():
 
 
 def test_details_show_threshold_comparison():
-    bad = details(analysis(termination_notice=fact("15 days"), payment_terms=fact("ninety (90) days")))
+    bad = details(analysis(non_renewal_notice=fact("15 days"), payment_terms=fact("ninety (90) days")))
     assert bad["EX-001"] == "Found '15 days' (15 days); requires at least 30 days"
     assert bad["EX-005"] == "Found 'ninety (90) days' (90 days); requires at most 60 days"
     good = details(analysis(payment_terms=fact("45 days")))
