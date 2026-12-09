@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.orchestration.state import Workflow, WorkflowState
@@ -27,6 +27,13 @@ class Job(BaseModel):
     job_id: str
     workflow: Workflow
     document_id: str | None = None
+
+    initiator_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+    )
+
     status: JobStatus = "queued"
     created_at: datetime
     started_at: datetime | None = None
@@ -53,17 +60,29 @@ class TaskManager:
         self._timeout = timeout_seconds or settings.workflow_timeout_seconds
         self._tasks: set[asyncio.Task] = set()  # strong references, so tasks are not garbage collected
 
-    async def submit(self, state: WorkflowState, deps: Any = None) -> str:
+    async def submit(
+        self,
+        state: WorkflowState,
+        deps: Any = None,
+    ) -> str:
         job = Job(
             job_id=state.request_id,
             workflow=state.workflow,
             document_id=state.document_id,
+            initiator_id=state.initiator_id,
             created_at=utc_now(),
         )
-        await self._save(job, required=True)  # no record means no job: fail loudly
-        task = asyncio.create_task(self._run(job, state, deps), name=f"job-{job.job_id}")
+
+        await self._save(job, required=True)
+
+        task = asyncio.create_task(
+            self._run(job, state, deps),
+            name=f"job-{job.job_id}",
+        )
+
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
         return job.job_id
 
     async def get(self, job_id: str) -> Job | None:

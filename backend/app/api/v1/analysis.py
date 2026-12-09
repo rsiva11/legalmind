@@ -47,12 +47,25 @@ async def create_job(
 async def get_job_result(
     response: Response,
     job_id: str = JOB_ID,
-    actor: Actor = Depends(require_role("user", "reviewer")),
+    actor: Actor = Depends(
+        require_role("user", "reviewer")
+    ),
     orchestrator: Orchestrator = Depends(get_orchestrator),
 ):
-    """The result a user may see. A flagged result stays hidden until a reviewer approves it."""
-    result = await orchestrator.get_result(job_id)
+    """Return an authorized result subject to release controls."""
+
+    result = await orchestrator.get_authorized_result(
+        job_id,
+        actor,
+    )
+
     if result is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Job not found",
+            headers={"Cache-Control": "no-store"},
+        )
+
     response.headers["Cache-Control"] = "no-store"
+
     return result

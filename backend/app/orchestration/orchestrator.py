@@ -15,6 +15,8 @@ from app.orchestration.state import Workflow, WorkflowRequest, WorkflowState
 from app.orchestration.task_manager import Job, TaskManager
 from app.orchestration.workflow import WorkflowDeps
 
+from app.core.security import Actor
+
 logger = logging.getLogger(__name__)
 
 PII_NOTICE = (
@@ -96,6 +98,78 @@ class Orchestrator:
     async def get_job(self, job_id: str) -> Job | None:
         """The full stored job. Internal use only: never return this to a user."""
         return await self._tasks.get(job_id)
+
+    @staticmethod
+    def can_access_job(job: Job, actor: Actor) -> bool:
+        """Authorize access to a job using persisted ownership."""
+
+        owner_id = job.initiator_id
+        result_owner_id = (
+            job.result.initiator_id
+            if job.result is not None
+            else None
+        )
+
+        # Conflicting ownership records must fail closed.
+        if (
+            owner_id
+            and result_owner_id
+            and owner_id != result_owner_id
+        ):
+            return False
+
+        # Support historical jobs with recorded workflow ownership.
+        owner_id = owner_id or result_owner_id
+
+        if not owner_id:
+            return False
+
+        if actor.role not in ("user", "reviewer", "senior"):
+            return False
+
+        if actor.actor_id == owner_id:
+            return True
+
+        # Preserve the existing document-review access policy.
+        return (
+            actor.role == "reviewer"
+            and job.workflow in ("document_qa", "full_analysis")
+            and bool(job.document_id)
+        )
+
+
+    async def get_authorized_job(
+        self,
+        job_id: str,
+        actor: Actor,
+    ) -> Job | None:
+        """Return a job only when the actor is authorized."""
+
+        job = await self.get_job(job_id)
+
+        if job is None or not self.can_access_job(job, actor):
+            return None
+
+        return job
+
+
+    async def get_authorized_result(
+        self,
+        job_id: str,
+        actor: Actor,
+    ) -> ReleasedResult | None:
+        """Enforce authorization before applying release controls."""
+
+        job = await self.get_authorized_job(job_id, actor)
+
+        if job is None:
+            return None
+
+        if self._reviews is None:
+            return released_view(job, None)
+
+        return await self._reviews.view(job)
+
 
     async def get_result(self, job_id: str) -> ReleasedResult | None:
         """What the user may see. Held back whenever a flagged result has not been approved."""

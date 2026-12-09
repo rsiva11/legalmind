@@ -181,19 +181,53 @@ def test_decision_errors_map_to_http_codes(monkeypatch):
         assert api.client.post(decision_url("bad-id"), json={"decision": "approve"}, headers=REVIEWER).status_code == 422
 
 
+
 def test_modification_replaces_the_overview(monkeypatch):
     with make_api(monkeypatch, dev=True) as api:
-        job_id = api.client.post("/api/v1/dev/flagged-job", headers=REVIEWER).json()["job_id"]
-        assert wait_result(api, job_id).json()["status"] == "pending_review"
+        job_id = api.client.post(
+            "/api/v1/dev/flagged-job",
+            headers=REVIEWER,
+        ).json()["job_id"]
+
+        held = wait_result(api, job_id, headers=REVIEWER)
+
+        assert held.status_code == 200
+        assert held.json()["status"] == "pending_review"
+
         d = api.client.post(
-            decision_url(job_id), json={"decision": "modify", "replacement_text": OVERVIEW, "note": "Edited."},
+            decision_url(job_id),
+            json={
+                "decision": "modify",
+                "replacement_text": OVERVIEW,
+                "note": "Edited.",
+            },
             headers=REVIEWER,
         )
-        assert (d.status_code, d.json()["status"]) == (200, "modified")
-        body = wait_result(api, job_id).json()
-        assert (body["status"], body["reviewed"]) == ("released", True)
-        assert (body["summary"]["overview"], body["summary"]["overview_source"]) == (OVERVIEW, "reviewer")
-        assert OVERVIEW in body["summary"]["markdown"] and "SYNTHETIC TEST OVERVIEW" not in body["summary"]["markdown"]
+
+        assert (d.status_code, d.json()["status"]) == (
+            200,
+            "modified",
+        )
+
+        response = wait_result(api, job_id, headers=REVIEWER)
+
+        assert response.status_code == 200
+
+        body = response.json()
+
+        assert (body["status"], body["reviewed"]) == (
+            "released",
+            True,
+        )
+
+        assert (
+            body["summary"]["overview"],
+            body["summary"]["overview_source"],
+        ) == (OVERVIEW, "reviewer")
+
+        assert OVERVIEW in body["summary"]["markdown"]
+        assert "SYNTHETIC TEST OVERVIEW" not in body["summary"]["markdown"]
+
 
 
 def test_reviewer_detail_shows_the_job_but_never_the_raw_question(monkeypatch):
@@ -250,7 +284,11 @@ def test_seeded_jobs_are_synthetic_and_held(monkeypatch):
             seeded = api.client.post(f"/api/v1/dev/flagged-job?workflow={workflow}", headers=REVIEWER).json()
             assert seeded["workflow"] == workflow and "synthetic" in seeded["note"].lower()
             assert seeded["review_id"] == seeded["job_id"]
-            held = wait_result(api, seeded["job_id"]).json()
+            held = wait_result(
+                api,
+                seeded["job_id"],
+                headers=REVIEWER,
+            ).json()
             assert (held["status"], held["summary"], held["legal_answer"]) == ("pending_review", None, None)
             detail = api.client.get(f"/api/v1/review/{seeded['job_id']}", headers=REVIEWER).json()
             assert detail["allowed_decisions"] == decisions

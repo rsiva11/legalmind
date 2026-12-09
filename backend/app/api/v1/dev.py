@@ -68,6 +68,12 @@ async def seed_flagged_job(
 ):
     """Create a synthetic finished job that is flagged for review, so the review flow can be tried without Groq."""
     job = synthetic_flagged_job(workflow)
+
+    job.initiator_id = actor.actor_id
+
+    if job.result is not None:
+        job.result.initiator_id = actor.actor_id
+        
     await job_store.save(job.job_id, job.model_dump(mode="json"))
     review = await reviews.ensure_review(job)
     if review is None:
