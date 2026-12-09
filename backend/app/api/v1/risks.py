@@ -11,6 +11,7 @@ from fastapi import (
 )
 
 from app.agents.risk.schemas import RiskReport
+from app.human_review.report_safety import released_risk
 from app.core.roles import ADMIN, USER
 from app.core.security import Actor, require_role
 from app.dependencies import (
@@ -108,7 +109,13 @@ async def get_risk_report(
             detail="Risk report not available",
         )
 
-    report = job.result.risk
+    report = released_risk(job.result)
+
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not available",
+        )
 
     if category:
         report = report.model_copy(

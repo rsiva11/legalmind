@@ -1,4 +1,5 @@
-from factories import good_analysis, make_context, ref, risk_report
+from factories import make_context, ref
+from test_workflow import workflow_analysis, workflow_risk
 from test_workflow import CTX, Fake, FakeRetrieval, full_deps, run, start, summary_report
 from app.agents.document_qa.schemas import DocumentAnswer
 from app.agents.legal_assistant.schemas import LegalAnswer
@@ -64,7 +65,7 @@ def test_clean_run_screens_once_with_the_context():
 
 
 def test_bad_explanation_is_replaced_and_the_job_completes():
-    bad = risk_report(good_analysis())
+    bad = workflow_risk(workflow_analysis())
     first = bad.findings[0].model_copy(update={"explanation": "This payment term is illegal."})
     bad = bad.model_copy(update={"findings": [first, *bad.findings[1:]]})
     deps = full_deps(risk=Fake("risk", bad, tokens=60, calls=1))
@@ -94,7 +95,7 @@ def test_bad_candidate_is_dropped_with_a_warning():
         description="The liability clause is void and unlawful.",
         evidence=[ref("E1", "liability shall be unlimited")],
     )
-    rr = risk_report(good_analysis()).model_copy(update={"candidates": [cand]})
+    rr = workflow_risk(workflow_analysis()).model_copy(update={"candidates": [cand]})
     state = run(start(document_id="d1", mode="full_analysis"), full_deps(risk=Fake("risk", rr, tokens=60, calls=1)))
     assert (state.status, state.warnings) == ("completed", [DROPPED])
     assert state.risk.candidates == []

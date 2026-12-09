@@ -4,6 +4,8 @@ import pytest
 
 from factories import comp_report, good_analysis, make_context, risk_report
 from app.agents.base_agent import AgentResult, AgentUsage
+from app.agents.verification.agent import build_claims
+from app.agents.verification.schemas import ItemVerification
 from app.agents.document_qa.schemas import DocumentAnswer
 from app.agents.legal_assistant.schemas import LegalAnswer
 from app.agents.summary.schemas import SummaryReport
@@ -20,7 +22,45 @@ from app.agents.research.schemas import ResearchResult
 from app.business_logic.compliance_rules import load_rules
 from app.business_logic.risk_rules import load_risk_rules
 
-CTX = make_context()
+def workflow_analysis():
+    return good_analysis().model_copy(
+        update={"document_id": "d1"},
+        deep=True,
+    )
+
+
+def workflow_compliance(analysis):
+    return comp_report(analysis).model_copy(
+        update={"document_id": analysis.document_id},
+        deep=True,
+    )
+
+
+def workflow_risk(analysis):
+    return risk_report(analysis).model_copy(
+        update={"document_id": analysis.document_id},
+        deep=True,
+    )
+
+
+def workflow_context():
+    context = make_context()
+
+    return context.model_copy(
+        update={
+            "evidence": [
+                item.model_copy(
+                    update={"document_id": "d1"},
+                    deep=True,
+                )
+                for item in context.evidence
+            ]
+        },
+        deep=True,
+    )
+
+
+CTX = workflow_context()
 MODES = ("contract", "compliance", "risk", "verification", "summary")
 
 
@@ -60,9 +100,47 @@ class FakeRetrieval:
 
 
 def verification_report(result="pass"):
+    analysis = workflow_analysis()
+
+    claims = build_claims(
+        analysis,
+        [],
+    )
+
+    verdict = (
+        "unclear"
+        if result == "fail"
+        else "verified"
+    )
+
+    items = [
+        ItemVerification(
+            item_id=claim.item_id,
+            kind=claim.kind,
+            label=claim.label,
+            verdict=verdict,
+            reasons=(
+                ["Synthetic verification failure"]
+                if verdict == "unclear"
+                else []
+            ),
+        )
+        for claim in claims
+    ]
+
     return VerificationReport(
-        document_id="d1", result=result, items=[], withheld_item_ids=[], withheld_finding_ids=[],
-        issues=[], semantic_checked=True, counts={},
+        document_id=analysis.document_id,
+        result=result,
+        items=items,
+        withheld_item_ids=[
+            item.item_id
+            for item in items
+            if item.verdict != "verified"
+        ],
+        withheld_finding_ids=[],
+        issues=[],
+        semantic_checked=True,
+        counts={verdict: len(items)},
     )
 
 
@@ -81,11 +159,11 @@ def qa_answer(status="answered"):
 
 
 def full_deps(**override):
-    a = good_analysis()
+    a = workflow_analysis()
     parts = dict(
         contract=Fake("contract", a, tokens=100, calls=1),
-        compliance=Fake("compliance", comp_report(a), tokens=50, calls=1),
-        risk=Fake("risk", risk_report(a), tokens=60, calls=1),
+        compliance=Fake("compliance", workflow_compliance(a), tokens=50, calls=1),
+        risk=Fake("risk", workflow_risk(a), tokens=60, calls=1),
         verification=Fake("verification", verification_report(), tokens=10, calls=1),
         summary=Fake("summary", summary_report(), tokens=20, calls=1),
         analysis_context=FakeRetrieval(CTX),
@@ -233,7 +311,7 @@ def test_qa_retrieval_error():
     assert qa.inputs == [] and state.document_answer is None
 
 def test_compliance_and_risk_agents_execute_concurrently():
-    a = good_analysis()
+    a = workflow_analysis()
     arrived = 0
     both_started = asyncio.Event()
 
@@ -254,8 +332,8 @@ def test_compliance_and_risk_agents_execute_concurrently():
             )
 
     deps = full_deps(
-        compliance=BarrierFake("compliance", comp_report(a), calls=1),
-        risk=BarrierFake("risk", risk_report(a), calls=1),
+        compliance=BarrierFake("compliance", workflow_compliance(a), calls=1),
+        risk=BarrierFake("risk", workflow_risk(a), calls=1),
     )
     state = run(start(document_id="d1", mode="full_analysis"), deps)
 

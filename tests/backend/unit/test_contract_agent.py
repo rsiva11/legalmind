@@ -134,36 +134,64 @@ def test_contract_agent_runs_three_extraction_stages(monkeypatch):
     assert result.dropped_unverified == 0
 
 
-def test_contract_agent_does_not_continue_after_stage_failure(monkeypatch):
+def test_contract_agent_cancels_pending_stages_after_failure(monkeypatch):
     agent = ContractAgent()
+    started = set()
+    cancelled = set()
 
-    context = make_context()
+    async def scenario():
+        ready = asyncio.Event()
 
-    calls = []
+        async def fake_ask_structured(messages, schema, **kwargs):
+            started.add(schema)
 
-    async def fake_ask_structured(messages, schema, **kwargs):
-        calls.append(schema)
+            if len(started) == 3:
+                ready.set()
 
-        if schema is ContractFactsExtraction:
-            return ContractFactsExtraction()
+            await ready.wait()
 
-        raise RuntimeError("simulated extraction failure")
+            if schema is ContractClausesExtraction:
+                raise RuntimeError("simulated extraction failure")
 
-    monkeypatch.setattr(
-        agent,
-        "ask_structured",
-        fake_ask_structured,
-    )
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancelled.add(schema)
+                raise
 
-    data = ContractAnalysisInput(
-        document_id="d",
-        context=context,
-    )
+        monkeypatch.setattr(
+            agent,
+            "ask_structured",
+            fake_ask_structured,
+        )
 
-    with pytest.raises(RuntimeError):
-        run(agent.execute(data))
+        data = ContractAnalysisInput(
+            document_id="d",
+            context=make_context(),
+        )
 
-    assert calls == [
+        with pytest.raises(ExceptionGroup) as captured:
+            await asyncio.wait_for(
+                agent.execute(data),
+                timeout=5,
+            )
+
+        assert any(
+            isinstance(exc, RuntimeError)
+            and str(exc) == "simulated extraction failure"
+            for exc in captured.value.exceptions
+        )
+
+    run(scenario())
+
+    assert started == {
         ContractFactsExtraction,
         ContractClausesExtraction,
-    ]
+        ContractObligationsExtraction,
+    }
+
+    assert cancelled == {
+        ContractFactsExtraction,
+        ContractObligationsExtraction,
+    }
+

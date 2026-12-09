@@ -8,6 +8,13 @@ from app.schemas.document import RAGResult
 
 TODAY = date(2026, 6, 1)
 
+FAILED_VERIFICATION_CODES = [
+    "verification_failed",
+    "items_withheld",
+    "low_risk_coverage",
+    "many_unresolved_rules",
+]
+
 
 def escalate(state):
     return evaluate_escalation(state, TODAY)  # a fixed date, so tests never depend on the clock
@@ -27,7 +34,12 @@ def test_clean_run_is_not_escalated():
 
 def test_failed_verification_escalates():
     state = full(verification=Fake("verification", verification_report("fail"), tokens=10, calls=1))
-    assert review(state) == ("completed", True, ["verification_failed"], [MESSAGES["verification_failed"]])
+    assert review(state) == (
+        "completed",
+        True,
+        FAILED_VERIFICATION_CODES,
+        [MESSAGES[code] for code in FAILED_VERIFICATION_CODES],
+    )
 
 
 def test_technical_failure_is_not_escalated():
@@ -64,8 +76,8 @@ def test_review_fields_are_stored_with_the_job():
     state = full(verification=Fake("verification", verification_report("fail"), tokens=10, calls=1))
     dumped = state.model_dump(mode="json")
     assert dumped["needs_human_review"] is True
-    assert dumped["review_codes"] == ["verification_failed"]
-    assert dumped["review_reasons"] == [MESSAGES["verification_failed"]]
+    assert dumped["review_codes"] == FAILED_VERIFICATION_CODES
+    assert dumped["review_reasons"] == [MESSAGES[code] for code in FAILED_VERIFICATION_CODES]
 
 from app.business_logic.recommendation_engine import ACTIONS
 
@@ -81,8 +93,14 @@ def test_recommendations_for_a_clean_run():
 
 def test_recommendations_follow_the_review_codes():
     state = full(verification=Fake("verification", verification_report("fail"), tokens=10, calls=1))
-    assert [(r.source, r.code) for r in state.recommendations] == [("review", "verification_failed")]
-    assert state.recommendations[0].text == ACTIONS["verification_failed"]
+    assert [(r.source, r.code) for r in state.recommendations] == [
+        ("review", code)
+        for code in FAILED_VERIFICATION_CODES
+    ]
+    assert [r.text for r in state.recommendations] == [
+        ACTIONS[code]
+        for code in FAILED_VERIFICATION_CODES
+    ]
 
 
 def test_recommender_error_is_a_warning_not_a_failure():
@@ -97,5 +115,11 @@ def test_recommender_error_is_a_warning_not_a_failure():
 def test_recommendations_are_stored_with_the_job():
     state = full(verification=Fake("verification", verification_report("fail"), tokens=10, calls=1))
     assert state.model_dump(mode="json")["recommendations"] == [
-        {"code": "verification_failed", "text": ACTIONS["verification_failed"], "source": "review", "ref": None}
+        {
+            "code": code,
+            "text": ACTIONS[code],
+            "source": "review",
+            "ref": None,
+        }
+        for code in FAILED_VERIFICATION_CODES
     ]

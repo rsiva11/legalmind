@@ -16,6 +16,10 @@ from app.dependencies import (
     get_orchestrator,
 )
 from app.human_review.release import ReleasedResult
+from app.human_review.report_safety import (
+    released_compliance,
+    released_risk,
+)
 from app.orchestration.orchestrator import Orchestrator
 from app.services.document_service import (
     DocumentAccessError,
@@ -91,17 +95,8 @@ async def _load_bundle(
             detail=exc.message,
         ) from None
 
-    compliance = (
-        job.result.compliance
-        if job.result
-        else None
-    )
-
-    risks = (
-        job.result.risk
-        if job.result
-        else None
-    )
+    compliance = released_compliance(job.result)
+    risks = released_risk(job.result)
 
     return checked, doc_name, compliance, risks
 

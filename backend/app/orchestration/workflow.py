@@ -31,6 +31,8 @@ from app.observability.metrics import record_human_review
 from app.observability.tracing import trace_workflow
 from app.orchestration.execution_context import ExecutionContext
 from app.orchestration.state import WorkflowState
+from app.orchestration.verified_evaluation import apply_verified_evaluation
+from app.orchestration.research_query import build_research_query
 from app.business_logic.compliance_rules import load_rules
 from app.business_logic.risk_rules import load_risk_rules
 from app.rule_governance.service import RuleGovernanceService
@@ -64,13 +66,30 @@ class WorkflowDeps:
 
 async def _run_agent(state: WorkflowState, agent: Any, build_input: Callable[[], Any], *, fatal: bool = True):
     """Run one agent, record the step, and return its output (None on failure)."""
+    started = time.perf_counter()
+
     try:
         result = await agent.run(build_input())
-    except Exception as exc:  # BaseAgent.run never raises, so this is a bug or a bad input
-        logger.error("Workflow step %s raised %s", agent.name, type(exc).__name__)
-        state.record_error(agent.name, type(exc).__name__)
-        return None
+    except Exception as exc:
+        logger.error(
+            "Workflow step %s raised %s",
+            agent.name,
+            type(exc).__name__,
+        )
+
+        result = AgentResult(
+            agent=agent.name,
+            status="failed",
+            output=None,
+            error_type=type(exc).__name__,
+            duration_ms=int(
+                (time.perf_counter() - started) * 1000
+            ),
+            usage=AgentUsage(),
+        )
+
     state.record_step(result, fatal=fatal)
+
     return result.output if result.status == "ok" else None
 
 
@@ -361,7 +380,14 @@ async def _full_analysis(state: WorkflowState, deps: WorkflowDeps) -> None:
         parallel_jobs.append((
             "research",
             deps.research,
-            lambda: ResearchInput(question=_build_research_query(contract)),
+            lambda: ResearchInput(
+                question=build_research_query(
+                    contract,
+                    jurisdiction=state.jurisdiction,
+                    contract_type=state.contract_type,
+                ),
+                jurisdiction=state.jurisdiction,
+            ),
             False,
         ))
     parallel_jobs.extend([
@@ -396,7 +422,21 @@ async def _full_analysis(state: WorkflowState, deps: WorkflowDeps) -> None:
         _note_research(state, research)
         if research.status == "unavailable":
             state.warnings.append(
-                "Legal reference research was unavailable; the report is based on the uploaded document and configured checks."
+                "Legal reference research was unavailable; "
+                "the report is based on the uploaded document "
+                "and configured checks."
+            )
+        elif research.status == "not_found":
+            state.warnings.append(
+                "No relevant registered legal reference passages "
+                "were retrieved. The report relies on document "
+                "evidence and configured checks."
+            )
+
+        if research.truncated:
+            state.warnings.append(
+                "Legal reference research was limited by the "
+                "configured context budget."
             )
 
     state.compliance = parallel_outputs.get("compliance")
@@ -426,6 +466,15 @@ async def _full_analysis(state: WorkflowState, deps: WorkflowDeps) -> None:
         return
     state.verification = verification
 
+    if not apply_verified_evaluation(
+        state,
+        compliance_rules=compliance_rules,
+        risk_rules=risk_rules,
+    ):
+        return
+
+    verification = state.verification
+
     summary = await _run_agent(
         state,
         deps.summary,
@@ -447,11 +496,18 @@ _RUNNERS = {
     "full_analysis": _full_analysis,
 }
 
-def _build_research_query(contract: Any) -> str:
-    topics = sorted({c.clause_type.replace("_", " ") for c in contract.clauses})
-    if not topics:
-        return "contract validity, termination notice, governing law, and dispute resolution under Indian law"
-    return "Indian statutory rules on " + ", ".join(topics[:6])
+def _build_research_query(
+    contract: Any,
+    *,
+    jurisdiction: str | None = None,
+    contract_type: str | None = None,
+) -> str:
+    """Backward-compatible research query entry point."""
+    return build_research_query(
+        contract,
+        jurisdiction=jurisdiction,
+        contract_type=contract_type,
+    )
 
 
 async def run_workflow(state: WorkflowState, deps: WorkflowDeps | None = None) -> WorkflowState:

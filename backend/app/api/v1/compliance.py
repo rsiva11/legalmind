@@ -11,6 +11,7 @@ from fastapi import (
 )
 
 from app.agents.compliance.schemas import ComplianceReport
+from app.human_review.report_safety import released_compliance
 from app.core.roles import ADMIN, USER
 from app.core.security import Actor, require_role
 from app.dependencies import (
@@ -111,7 +112,13 @@ async def get_compliance_report(
             detail="Compliance report not available",
         )
 
-    report = job.result.compliance
+    report = released_compliance(job.result)
+
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not available",
+        )
 
     if status:
         report = report.model_copy(
