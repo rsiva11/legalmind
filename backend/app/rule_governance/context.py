@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 
 from app.core.exceptions import LegalMindError
+from app.core.roles import ADMIN, Role
 from app.core.security import Actor
 from app.schemas.user import UserResponse
 from app.services.auth_service import AuthError, AuthService
@@ -14,7 +15,9 @@ class RuleApproverError(LegalMindError):
 
     def __init__(
         self,
-        message: str = "A currently active senior account is required",
+        message: str = (
+            "A currently active administrator is required"
+        ),
     ) -> None:
         super().__init__(
             message,
@@ -28,46 +31,43 @@ class ApproverContext:
     """Verified identity of a rule approver."""
 
     user_id: str
-    role: str
+    role: Role
 
 
-async def validate_approver(
-    actor: Actor,
+async def _verify_admin(
+    user_id: str,
     auth_service: AuthService,
 ) -> ApproverContext:
-    """
-    Verify that the authenticated actor is currently an active senior user.
+    """Verify administrator identity against the database."""
 
-    Never trust the role claim in the JWT alone. The database record is
-    authoritative for the current role and account status.
-    """
-
-    if actor.actor_id.startswith("dev-"):
+    if not user_id or user_id.startswith("dev-"):
         raise RuleApproverError(
-            "Development API keys cannot approve production rule sets"
-        )
-
-    if actor.role != "senior":
-        raise RuleApproverError(
-            "Only senior users can approve production rule sets"
+            "A valid database administrator ID is required"
         )
 
     try:
-        user: UserResponse = await auth_service.get_profile(actor.actor_id)
+        user: UserResponse = (
+            await auth_service.get_profile(user_id)
+        )
+
     except AuthError:
         raise RuleApproverError(
             "The rule approver account could not be verified"
         ) from None
 
-    if user.user_id != actor.actor_id:
-        raise RuleApproverError("Approver identity verification failed")
+    if user.user_id != user_id:
+        raise RuleApproverError(
+            "Approver identity verification failed"
+        )
 
     if not user.is_active:
-        raise RuleApproverError("Inactive users cannot approve rule sets")
-
-    if user.role != "senior":
         raise RuleApproverError(
-            "The approver no longer has the senior role"
+            "Inactive users cannot approve rule sets"
+        )
+
+    if user.role != ADMIN:
+        raise RuleApproverError(
+            "The approver does not have administrator permissions"
         )
 
     return ApproverContext(
@@ -76,35 +76,40 @@ async def validate_approver(
     )
 
 
+async def validate_approver(
+    actor: Actor,
+    auth_service: AuthService,
+) -> ApproverContext:
+    """Verify a currently authenticated administrator."""
+
+    if actor.actor_id.startswith("dev-"):
+        raise RuleApproverError(
+            "Development API keys cannot approve production rule sets"
+        )
+
+    if actor.role != ADMIN:
+        raise RuleApproverError(
+            "Only administrators can approve production rule sets"
+        )
+
+    return await _verify_admin(
+        actor.actor_id,
+        auth_service,
+    )
+
+
 async def validate_recorded_approver(
     approved_by: str | None,
     auth_service: AuthService,
 ) -> ApproverContext:
-    """
-    Verify the current account associated with manifest approval metadata.
+    """Verify the database identity recorded in approval metadata."""
 
-    The manifest must store the approver's database user_id, not a display
-    name or manually supplied identity.
-    """
-
-    if not approved_by or approved_by.startswith("dev-"):
+    if not approved_by:
         raise RuleApproverError(
             "The manifest does not contain a valid database approver ID"
         )
 
-    try:
-        user: UserResponse = await auth_service.get_profile(approved_by)
-    except AuthError:
-        raise RuleApproverError(
-            "The recorded rule approver could not be verified"
-        ) from None
-
-    if not user.is_active or user.role != "senior":
-        raise RuleApproverError(
-            "The recorded approver is not currently an active senior user"
-        )
-
-    return ApproverContext(
-        user_id=user.user_id,
-        role=user.role,
+    return await _verify_admin(
+        approved_by,
+        auth_service,
     )

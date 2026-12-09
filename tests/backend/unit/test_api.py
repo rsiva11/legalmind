@@ -29,6 +29,7 @@ def decision_url(job_id):
 
 def test_configured_keys_must_be_long_and_distinct(monkeypatch):
     s = get_settings()
+    monkeypatch.setattr(s, "app_env", "development")
     user, reviewer = "user-key-0123456789abcdef", "reviewer-key-0123456789abcdef"
 
     def keys(u, r):
@@ -36,8 +37,8 @@ def test_configured_keys_must_be_long_and_distinct(monkeypatch):
         monkeypatch.setattr(s, "dev_reviewer_api_key", r)
         return configured_keys()
 
-    assert keys(user, reviewer) == {"reviewer": reviewer, "user": user}
-    assert keys("short", reviewer) == {"reviewer": reviewer}
+    assert keys(user, reviewer) == {"admin": reviewer, "user": user}
+    assert keys("short", reviewer) == {"admin": reviewer}
     assert keys("", "") == {}
     assert keys(user, user) == {}  # the same key for both roles: neither works
     assert keys("  " + user + "  ", reviewer)["user"] == user
@@ -46,7 +47,7 @@ def test_configured_keys_must_be_long_and_distinct(monkeypatch):
 def test_requests_without_a_key_are_rejected(monkeypatch):
     with make_api(monkeypatch) as api:
         r = api.client.post("/api/v1/analysis/jobs", json=NOTICE_QUESTION)
-        assert r.status_code == 401 and r.headers["www-authenticate"] == "ApiKey"
+        assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer"
         assert api.client.get("/api/v1/review/queue").status_code == 401
         assert api.jobs.docs == {}
 

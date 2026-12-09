@@ -13,6 +13,9 @@ from app.agents.legal_assistant.schemas import LegalAnswer
 from app.api.router import build_api_router
 from app.business_logic.escalation_rules import MESSAGES
 from app.config import get_settings
+from app.schemas.user import UserResponse
+from app.services.auth_service import AuthError
+from app.utils.time_utils import utc_now
 from app.human_review.approval_service import ApprovalService
 from app.human_review.review_service import ReviewService
 from app.orchestration.orchestrator import Orchestrator
@@ -52,6 +55,32 @@ class Recorder:
         state.complete()
 
 
+class FakeAuthService:
+    """Explicit synthetic accounts for JWT identity validation."""
+
+    def __init__(self):
+        self.users = {
+            actor_id: UserResponse(
+                user_id=actor_id,
+                email=f"{actor_id}@example.test",
+                full_name=actor_id,
+                role=role,
+                is_active=True,
+                created_at=utc_now(),
+            )
+            for actor_id, role in (
+                ("alice", "user"),
+                ("bob", "user"),
+                ("reviewer-1", "admin"),
+            )
+        }
+
+    async def get_profile(self, user_id):
+        if user_id not in self.users:
+            raise AuthError("not_found", status=404)
+        return self.users[user_id]
+
+
 @dataclass
 class Api:
     client: TestClient
@@ -65,12 +94,13 @@ class Api:
 @contextlib.contextmanager
 def make_api(monkeypatch, *, runner=legal_runner, dev=False, keys=True, ingest_fn=None):
     settings = get_settings()
-    if keys:
-        monkeypatch.setattr(settings, "dev_user_api_key", USER_KEY)
-        monkeypatch.setattr(settings, "dev_reviewer_api_key", REVIEWER_KEY)
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setattr(settings, "dev_user_api_key", USER_KEY if keys else "")
+    monkeypatch.setattr(settings, "dev_reviewer_api_key", REVIEWER_KEY if keys else "")
     with tempfile.TemporaryDirectory() as upload_dir:
         monkeypatch.setattr(settings, "upload_dir", upload_dir)
         app = FastAPI()
+        app.state.auth = FakeAuthService()
         app.include_router(build_api_router(dev_endpoints=dev))
         jobs, review_store = FakeStore(), FakeReviewStore()
         doc_store, vectors = FakeDocumentStore(), FakeVectors()

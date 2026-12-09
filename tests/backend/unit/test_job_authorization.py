@@ -99,21 +99,21 @@ def test_owner_access_across_job_lifecycle(status):
 )
 def test_reviewer_can_access_document_jobs(workflow):
     job = make_job(workflow=workflow)
-    reviewer = Actor(actor_id="reviewer-1", role="reviewer")
+    reviewer = Actor(actor_id="reviewer-1", role="admin")
 
     assert Orchestrator.can_access_job(job, reviewer)
 
 
 def test_reviewer_cannot_access_unrelated_legal_question():
     job = make_job()
-    reviewer = Actor(actor_id="reviewer-1", role="reviewer")
+    reviewer = Actor(actor_id="reviewer-1", role="admin")
 
     assert not Orchestrator.can_access_job(job, reviewer)
 
 
 def test_reviewer_can_access_own_legal_question():
     job = make_job(owner="reviewer-1")
-    reviewer = Actor(actor_id="reviewer-1", role="reviewer")
+    reviewer = Actor(actor_id="reviewer-1", role="admin")
 
     assert Orchestrator.can_access_job(job, reviewer)
 
@@ -132,7 +132,7 @@ def test_legacy_job_with_known_owner():
     )
 
 
-@pytest.mark.parametrize("role", ["user", "reviewer", "senior"])
+@pytest.mark.parametrize("role", ["user", "admin"])
 def test_unknown_ownership_fails_closed(role):
     job = make_job(
         owner=None,
@@ -253,7 +253,7 @@ def test_api_reviewer_cannot_read_private_question(
 ):
     with make_api(monkeypatch) as api:
         alice = bearer("alice")
-        reviewer = bearer("reviewer-1", "reviewer")
+        reviewer = bearer("reviewer-1", "admin")
 
         response = submit(api, QUESTION, headers=alice)
         assert response.status_code == 202

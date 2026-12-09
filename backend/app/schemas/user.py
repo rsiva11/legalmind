@@ -1,22 +1,42 @@
-"""Public API schemas for user registration, login, and profile responses."""
+
+"""Public schemas for registration, login and user management."""
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
-UserRole = Literal["user", "reviewer", "senior"]
+from app.core.roles import Role
+
+UserRole = Role
 
 
 class UserRegisterRequest(BaseModel):
-    email: str = Field(min_length=5, max_length=254)
-    full_name: str = Field(min_length=1, max_length=120)
-    password: str = Field(min_length=8, max_length=128)
+    email: str = Field(
+        min_length=5,
+        max_length=254,
+    )
+
+    full_name: str = Field(
+        min_length=1,
+        max_length=120,
+    )
+
+    password: str = Field(
+        min_length=8,
+        max_length=128,
+    )
 
 
 class UserLoginRequest(BaseModel):
-    email: str = Field(min_length=5, max_length=254)
-    password: str = Field(min_length=1, max_length=128)
+    email: str = Field(
+        min_length=5,
+        max_length=254,
+    )
+
+    password: str = Field(
+        min_length=1,
+        max_length=128,
+    )
 
 
 class UserResponse(BaseModel):
@@ -28,7 +48,10 @@ class UserResponse(BaseModel):
     created_at: datetime
 
     @classmethod
-    def from_record(cls, record) -> "UserResponse":
+    def from_record(
+        cls,
+        record,
+    ) -> "UserResponse":
         return cls(
             user_id=record.user_id,
             email=record.email,
@@ -44,6 +67,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in_minutes: int
     user: UserResponse
+
 
 class UserRoleUpdateRequest(BaseModel):
     role: UserRole
