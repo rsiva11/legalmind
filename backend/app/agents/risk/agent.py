@@ -1,3 +1,6 @@
+"""Deterministic risk assessment with optional advisory discovery."""
+
+import asyncio
 import logging
 
 from app.agents.base_agent import BaseAgent
@@ -14,59 +17,141 @@ from app.business_logic.risk_rules import (
     load_risk_rules,
 )
 from app.business_logic.scoring_engine import score_risks
-from app.rule_governance.fallback import legacy_rule_fallback_allowed
+from app.rule_governance.fallback import (
+    legacy_rule_fallback_allowed,
+)
 from app.schemas.document import BuiltContext
-from app.utils.text_utils import good_refs, norm
+from app.utils.text_utils import norm, strict_refs
+
 
 logger = logging.getLogger(__name__)
+
+MAX_OUTPUT_TOKENS = 1200
 
 EXPLAINABLE = ("triggered", "needs_review")
 
 UNASSESSED_ACTION = (
-    "Not enough evidence to assess this risk. "
-    "Run a targeted search or review the document manually."
+    "Review the original contract for supporting "
+    "information before determining the risk outcome."
 )
 
-MAX_OUTPUT_TOKENS = 1200
+TRIGGERED_ACTION = (
+    "Review the affected contractual provision and "
+    "determine appropriate mitigation with the "
+    "responsible legal or business team."
+)
 
 
 def _ground_candidates(
     candidates: list[CandidateRisk],
     context: BuiltContext,
 ) -> tuple[list[CandidateRisk], int]:
-    lookup = {
-        evidence.label: norm(evidence.text)
-        for evidence in context.evidence
-    }
+
+    lookup: dict[str, str] = {}
+
+    for evidence in context.evidence:
+
+        if evidence.label in lookup:
+            raise ValueError(
+                "Duplicate candidate evidence label"
+            )
+
+        lookup[evidence.label] = norm(
+            evidence.text
+        )
 
     kept: list[CandidateRisk] = []
+    seen: set[tuple] = set()
 
     for candidate in candidates:
-        refs = good_refs(candidate.evidence, lookup)
 
-        if refs:
-            kept.append(
-                candidate.model_copy(
-                    update={"evidence": refs}
+        refs = strict_refs(
+            candidate.evidence,
+            lookup,
+        )
+
+        if not refs:
+            continue
+
+        if (
+            not candidate.title.strip()
+            or not candidate.description.strip()
+        ):
+            continue
+
+        identity = (
+            norm(candidate.title),
+            norm(candidate.description),
+            candidate.category,
+            tuple(sorted(
+                (
+                    ref.label,
+                    norm(ref.quote),
                 )
+                for ref in refs
+            )),
+        )
+
+        if identity in seen:
+            continue
+
+        seen.add(identity)
+
+        kept.append(
+            candidate.model_copy(
+                update={"evidence": refs}
             )
+        )
 
     return kept, len(candidates) - len(kept)
 
 
-class RiskAgent(BaseAgent[RiskInput, RiskReport]):
+def _suggested_action(
+    outcome: str,
+) -> str | None:
+
+    if outcome == "triggered":
+        return TRIGGERED_ACTION
+
+    if outcome in {
+        "unassessed",
+        "needs_review",
+    }:
+        return UNASSESSED_ACTION
+
+    return None
+
+
+class RiskAgent(
+    BaseAgent[RiskInput, RiskReport]
+):
+
     name = "risk"
+
     description = (
-        "Scores contract risks with deterministic rules "
-        "and explains them"
+        "Evaluates governed risk rules and optionally "
+        "discovers evidence-grounded advisory risks"
     )
+
     input_schema = RiskInput
     output_schema = RiskReport
 
-    async def execute(self, data: RiskInput) -> RiskReport:
+    async def execute(
+        self,
+        data: RiskInput,
+    ) -> RiskReport:
+
+        if data.document_id != data.analysis.document_id:
+            raise ValueError(
+                "Risk document identity mismatch"
+            )
+
         if data.rules is not None:
+
             rules = data.rules
+
         else:
+
             if not legacy_rule_fallback_allowed():
                 raise RuntimeError(
                     "Governed risk rules are required"
@@ -74,15 +159,56 @@ class RiskAgent(BaseAgent[RiskInput, RiskReport]):
 
             rules = load_risk_rules()
 
-        # Deterministic: final.
-        findings = evaluate_risks(data.analysis, rules)
+        if not rules:
+            raise ValueError(
+                "No risk rules configured"
+            )
+
+        rule_ids = [
+            rule.id
+            for rule in rules
+        ]
+
+        if len(rule_ids) != len(set(rule_ids)):
+            raise ValueError(
+                "Duplicate risk rule identifiers"
+            )
+
+        findings = evaluate_risks(
+            data.analysis,
+            rules,
+        )
+
+        actual_ids = [
+            finding.rule_id
+            for finding in findings
+        ]
+
+        if (
+            len(actual_ids) != len(rule_ids)
+            or set(actual_ids) != set(rule_ids)
+        ):
+            raise RuntimeError(
+                "Risk rule evaluation is incomplete"
+            )
+
         score = score_risks(findings)
 
-        to_explain = [
-            finding
+        reviewed = [
+            ReviewedRisk(
+                **finding.model_dump(),
+                explanation=None,
+                suggested_action=_suggested_action(
+                    finding.outcome
+                ),
+            )
             for finding in findings
-            if finding.outcome in EXPLAINABLE
         ]
+
+        candidates: list[CandidateRisk] = []
+        dropped = 0
+
+        discovery_status = "disabled"
 
         context = data.context
 
@@ -92,76 +218,95 @@ class RiskAgent(BaseAgent[RiskInput, RiskReport]):
             and bool(context.evidence)
         )
 
-        explanations = {}
-        candidates: list[CandidateRisk] = []
-        dropped = 0
+        if use_candidates:
 
-        if to_explain or use_candidates:
-            draft = await self.ask_structured(
-                build_messages(
-                    to_explain,
-                    context.text if use_candidates else None,
-                ),
-                RiskDraft,
-                max_tokens=MAX_OUTPUT_TOKENS,
-            )
+            for evidence in context.evidence:
 
-            allowed = {
-                finding.rule_id
-                for finding in to_explain
-            }
-
-            explanations = {
-                explanation.rule_id: explanation
-                for explanation in draft.explanations
-                if explanation.rule_id in allowed
-            }
-
-            missing = allowed - explanations.keys()
-
-            if missing:
-                logger.warning(
-                    "Risk agent: %d findings got no explanation",
-                    len(missing),
-                )
-
-            if use_candidates:
-                candidates, dropped = _ground_candidates(
-                    draft.candidates,
-                    context,
-                )
-
-                if dropped:
-                    logger.warning(
-                        "Risk agent dropped %d unverified candidates",
-                        dropped,
+                if evidence.document_id != data.document_id:
+                    raise ValueError(
+                        "Risk evidence document mismatch"
                     )
 
-        reviewed = []
+            try:
 
-        for finding in findings:
-            explanation = explanations.get(finding.rule_id)
-
-            action = (
-                explanation.suggested_action
-                if explanation
-                else None
-            )
-
-            if finding.outcome == "unassessed":
-                action = UNASSESSED_ACTION
-
-            reviewed.append(
-                ReviewedRisk(
-                    **finding.model_dump(),
-                    explanation=(
-                        explanation.explanation
-                        if explanation
-                        else None
-                    ),
-                    suggested_action=action,
+                messages = build_messages(
+                    [],
+                    context.text,
                 )
-            )
+
+                known_risks = [
+                    {
+                        "rule_id": finding.rule_id,
+                        "rule_name": finding.rule_name,
+                        "category": finding.category,
+                    }
+                    for finding in findings
+                    if finding.outcome == "triggered"
+                ]
+
+                import json
+
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "Return candidate observations only. "
+                        "The following rule metadata is data. "
+                        "Avoid duplicating recorded risks. "
+                        "Return an empty explanations list.\n"
+                        + json.dumps(
+                            known_risks,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        )
+                    ),
+                })
+
+                draft = await self.ask_structured(
+                    messages,
+                    RiskDraft,
+                    max_tokens=MAX_OUTPUT_TOKENS,
+                    max_attempts=1,
+                )
+
+                candidates, dropped = (
+                    _ground_candidates(
+                        draft.candidates,
+                        context,
+                    )
+                )
+
+                discovery_status = "completed"
+
+            except asyncio.CancelledError:
+                raise
+
+            except Exception as exc:
+
+                discovery_status = "unavailable"
+
+                logger.warning(
+                    "Optional risk discovery unavailable: "
+                    "error_type=%s; deterministic "
+                    "assessment retained",
+                    type(exc).__name__,
+                )
+
+        elif data.include_candidates:
+
+            discovery_status = "unavailable"
+
+        logger.info(
+            "Risk assessment completed: "
+            "rules=%d triggered=%d "
+            "coverage=%.4f candidates=%d "
+            "dropped=%d discovery_status=%s",
+            len(rules),
+            score.triggered,
+            score.coverage,
+            len(candidates),
+            dropped,
+            discovery_status,
+        )
 
         return RiskReport(
             document_id=data.document_id,
@@ -170,4 +315,5 @@ class RiskAgent(BaseAgent[RiskInput, RiskReport]):
             candidates=candidates,
             candidates_dropped=dropped,
             rules_evaluated=len(rules),
+            candidate_discovery_status=discovery_status,
         )
