@@ -1,17 +1,31 @@
 
-"""Professional contract intelligence report exports."""
+"""Enterprise contract intelligence report exports.
+
+Reports are generated from released, verification-filtered analysis results.
+Rendering does not invoke an LLM, modify findings, or bypass human review.
+"""
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from datetime import datetime, timezone
+from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 from xml.sax.saxutils import escape
 
+import reportlab
 from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
+    KeepTogether,
+    PageBreak,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -19,25 +33,70 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from app.agents.summary.schemas import SummaryLine
 from app.human_review.release import ReleasedResult
 
 
-NAVY = colors.HexColor("#17365D")
-SLATE = colors.HexColor("#475569")
-LIGHT = colors.HexColor("#F1F5F9")
-BORDER = colors.HexColor("#DCE3EB")
+# ---------------------------------------------------------------------------
+# Report configuration
+# ---------------------------------------------------------------------------
+
+NAVY = colors.HexColor("#142D4E")
 DARK = colors.HexColor("#172033")
+SLATE = colors.HexColor("#475569")
+MUTED = colors.HexColor("#64748B")
+LIGHT = colors.HexColor("#F4F7FA")
+BORDER = colors.HexColor("#DCE3EB")
+WHITE = colors.white
 
 GREEN = "#166534"
 AMBER = "#92400E"
 RED = "#B91C1C"
 GRAY = "#64748B"
 
-_BOILERPLATE = frozenset({
-    "A potential risk was identified by the configured review rules.",
-    "This item was evaluated against the configured policy rules.",
+FONT_REGULAR = "LMRegular"
+FONT_BOLD = "LMBold"
+FONT_ITALIC = "LMItalic"
+FONT_BOLD_ITALIC = "LMBoldItalic"
+
+COMMERCIAL_FIELDS = (
+    "Effective date:",
+    "Term or expiry:",
+    "Termination notice:",
+    "Breach cure period:",
+    "Non-renewal notice:",
+    "Payment terms:",
+    "Governing law:",
+)
+
+PAGE_PATTERN = re.compile(r"\bp\.(\d+)\b", re.IGNORECASE)
+
+PUNCTUATION_MAP = str.maketrans({
+    "\u2010": "-",
+    "\u2011": "-",
+    "\u2012": "-",
+    "\u2013": "-",
+    "\u2014": "-",
+    "\u2212": "-",
+    "\u00a0": " ",
+    "\u202f": " ",
+    "\u00ad": "",
+    "\u200b": "",
+    "\ufeff": "",
+    "\u20b9": "INR ",
 })
 
+DISCLAIMER = (
+    "This report is an automated, evidence-based assessment of the "
+    "available contract text. It is not a legal opinion, certification "
+    "of compliance, or guarantee of enforceability. A qualified legal "
+    "professional should review material contractual decisions."
+)
+
+
+# ---------------------------------------------------------------------------
+# Exceptions
+# ---------------------------------------------------------------------------
 
 class ReportNotReadyError(Exception):
     def __init__(self, status: int, message: str) -> None:
@@ -46,43 +105,209 @@ class ReportNotReadyError(Exception):
         self.message = message
 
 
-def _clean_text(
-    explanation: str | None,
-    detail: str | None,
-) -> str:
-    if explanation and explanation.strip() not in _BOILERPLATE:
-        return explanation.strip()
-    return (detail or "").strip()
+# ---------------------------------------------------------------------------
+# Fonts and text safety
+# ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=1)
+def _register_fonts() -> None:
+    """Register embedded fonts independent of operating-system fonts."""
 
-def _safe(value) -> str:
-    """Escape document-derived content before ReportLab rendering."""
-    if value is None:
-        return "Not available"
-
-    text = str(value)
-    text = "".join(
-        char for char in text
-        if char in "\n\t\r" or ord(char) >= 32
+    custom_directory = (
+        Path(__file__).resolve().parents[1]
+        / "assets"
+        / "fonts"
     )
 
-    return escape(text).replace("\n", "<br/>")
+    bundled_directory = (
+        Path(reportlab.__file__).resolve().parent / "fonts"
+    )
+
+    custom_fonts = {
+        FONT_REGULAR: "DejaVuSans.ttf",
+        FONT_BOLD: "DejaVuSans-Bold.ttf",
+        FONT_ITALIC: "DejaVuSans-Oblique.ttf",
+        FONT_BOLD_ITALIC: "DejaVuSans-BoldOblique.ttf",
+    }
+
+    bundled_fonts = {
+        FONT_REGULAR: "Vera.ttf",
+        FONT_BOLD: "VeraBd.ttf",
+        FONT_ITALIC: "VeraIt.ttf",
+        FONT_BOLD_ITALIC: "VeraBI.ttf",
+    }
+
+    if all(
+        (custom_directory / filename).is_file()
+        for filename in custom_fonts.values()
+    ):
+        directory = custom_directory
+        font_files = custom_fonts
+    else:
+        directory = bundled_directory
+        font_files = bundled_fonts
+
+    for name, filename in font_files.items():
+        pdfmetrics.registerFont(
+            TTFont(name, str(directory / filename))
+        )
+
+    pdfmetrics.registerFontFamily(
+        FONT_REGULAR,
+        normal=FONT_REGULAR,
+        bold=FONT_BOLD,
+        italic=FONT_ITALIC,
+        boldItalic=FONT_BOLD_ITALIC,
+    )
+
+
+def _plain(value) -> str:
+    if value is None:
+        return ""
+
+    if isinstance(value, SummaryLine):
+        value = value.text
+
+    text = unicodedata.normalize("NFC", str(value))
+
+    return "".join(
+        char
+        for char in text
+        if char in "\n\t\r"
+        or unicodedata.category(char) not in {
+            "Cc", "Cs", "Cf"
+        }
+    ).strip()
+
+
+def _pdf_text(value) -> str:
+    """Escape all external content before passing it to ReportLab."""
+
+    text = _plain(value).translate(PUNCTUATION_MAP)
+
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\t", "    ")
+
+    return escape(text or "Not available").replace(
+        "\n", "<br/>"
+    )
+
+
+def _markdown_text(value) -> str:
+    """Prevent external text from becoming executable HTML or markup."""
+
+    text = _plain(value)
+
+    text = (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+    text = re.sub(
+        r"([\\`*_{}\[\]()#!|~])",
+        r"\\\1",
+        text,
+    )
+
+    return text.replace("\n", " ")
 
 
 def _label(value) -> str:
-    return str(value).replace("_", " ").title()
+    return _plain(value).replace("_", " ").title()
+
+
+def _unique_text(values) -> list[str]:
+    result = []
+    seen = set()
+
+    for value in values:
+        text = _plain(value)
+
+        if not text:
+            continue
+
+        key = " ".join(text.split()).casefold()
+
+        if key not in seen:
+            seen.add(key)
+            result.append(text)
+
+    return result
+
+
+def _unique_lines(
+    values: list[SummaryLine],
+) -> list[SummaryLine]:
+    """Deduplicate content while retaining every evidence reference."""
+
+    unique: dict[str, SummaryLine] = {}
+
+    for line in values:
+        text = _plain(line.text)
+
+        if not text:
+            continue
+
+        key = " ".join(text.split()).casefold()
+
+        if key not in unique:
+            unique[key] = SummaryLine(
+                text=text,
+                citations=_unique_text(line.citations),
+            )
+            continue
+
+        existing = unique[key]
+
+        unique[key] = existing.model_copy(
+            update={
+                "citations": _unique_text(
+                    existing.citations + line.citations
+                )
+            }
+        )
+
+    return list(unique.values())
+
+
+def _evidence_text(line: SummaryLine) -> str:
+    citations = _unique_text(line.citations)
+
+    if not citations:
+        return "Evidence reference not recorded."
+
+    pages = sorted({
+        int(match.group(1))
+        for citation in citations
+        for match in PAGE_PATTERN.finditer(citation)
+    })
+
+    references = "; ".join(citations)
+
+    if pages:
+        page_label = "Page" if len(pages) == 1 else "Pages"
+
+        return (
+            f"{page_label} "
+            + ", ".join(str(page) for page in pages)
+            + f" | Evidence: {references}"
+        )
+
+    return f"Evidence: {references}"
 
 
 def _status_color(value) -> str:
-    value = str(value).lower()
+    value = _plain(value).lower()
 
     if value in {
         "critical",
         "high",
-        "triggered",
         "non_compliant",
         "fail",
         "failed",
+        "unverified",
+        "triggered",
     }:
         return RED
 
@@ -90,117 +315,386 @@ def _status_color(value) -> str:
         "medium",
         "moderate",
         "needs_review",
+        "unassessed",
+        "incomplete",
+        "ok_with_gaps",
         "pass_with_warnings",
+        "not_found",
     }:
         return AMBER
 
     if value in {
         "low",
         "compliant",
-        "not_triggered",
         "pass",
         "verified",
         "approved",
+        "ok",
+        "complete",
     }:
         return GREEN
 
     return GRAY
 
 
+# ---------------------------------------------------------------------------
+# Released report projection
+# ---------------------------------------------------------------------------
+
+def _group_facts(lines: list[SummaryLine]):
+    groups = {
+        "Contracting Parties": [],
+        "Commercial and Legal Terms": [],
+        "Material Contract Provisions": [],
+        "Responsibilities and Obligations": [],
+        "Other Contract Information": [],
+    }
+
+    for line in _unique_lines(lines):
+        text = line.text
+
+        if text.startswith("Party:"):
+            groups["Contracting Parties"].append(line)
+
+        elif text.startswith(COMMERCIAL_FIELDS):
+            groups["Commercial and Legal Terms"].append(line)
+
+        elif text.startswith("Obligation of "):
+            groups["Responsibilities and Obligations"].append(line)
+
+        elif " clause:" in text:
+            groups["Material Contract Provisions"].append(line)
+
+        else:
+            groups["Other Contract Information"].append(line)
+
+    return groups
+
+
+def _has_verified_findings(summary) -> bool:
+    return (
+        summary.status != "unverified"
+        and summary.verification_result != "fail"
+    )
+
+
+def _risk_headline(summary) -> tuple[str, str]:
+    if not _has_verified_findings(summary):
+        return "Not verified", RED
+
+    risk = summary.risk
+
+    if risk is None:
+        return "Not assessed", GRAY
+
+    if risk.level == "not_assessed":
+        return "Not assessed", AMBER
+
+    if not risk.complete:
+        return "Incomplete", AMBER
+
+    return _label(risk.level), _status_color(risk.level)
+
+
+def _risk_description(summary) -> str:
+    if not _has_verified_findings(summary):
+        return (
+            "A reliable risk assessment cannot be presented because "
+            "the analysis did not pass verification."
+        )
+
+    risk = summary.risk
+
+    if risk is None:
+        return "A risk assessment is not available."
+
+    if risk.level == "not_assessed":
+        return (
+            "The available information is insufficient to establish "
+            "a reliable contract risk level."
+        )
+
+    if not risk.complete:
+        return (
+            f"The assessed rules produced a minimum recorded risk "
+            f"level of {_label(risk.level).lower()}, with "
+            f"{risk.total_points} risk points and "
+            f"{risk.coverage:.0%} assessment coverage. "
+            "Unassessed provisions may introduce additional risks. "
+            "This result must not be interpreted as an overall "
+            "low-risk or safe-contract determination."
+        )
+
+    return (
+        f"The configured risk rules produced a "
+        f"{_label(risk.level).lower()} risk classification, "
+        f"with {risk.total_points} recorded risk points. "
+        "This classification applies to the configured assessment "
+        "rules and is not a comprehensive legal risk opinion."
+    )
+
+
+def _compliance_description(summary) -> str:
+    if not _has_verified_findings(summary):
+        return (
+            "Compliance conclusions are unavailable because "
+            "the analysis did not pass verification."
+        )
+
+    lines = _unique_lines(summary.compliance)
+
+    if not lines:
+        return (
+            "No verified compliance conclusions are available. "
+            "This does not establish either compliance or "
+            "non-compliance."
+        )
+
+    met = sum(
+        line.text.startswith("Met:")
+        for line in lines
+    )
+
+    not_met = sum(
+        line.text.startswith("Not met:")
+        for line in lines
+    )
+
+    other = len(lines) - met - not_met
+
+    result = (
+        f"The released assessment contains {met} policy check(s) "
+        f"recorded as met and {not_met} recorded as not met."
+    )
+
+    if other:
+        result += (
+            f" A further {other} released compliance "
+            "observation(s) are provided."
+        )
+
+    return (
+        result
+        + " These results relate only to the configured policy "
+        "rules and do not certify statutory compliance."
+    )
+
+
+def _overview_text(summary) -> str:
+    """Resolve known evidence labels without inventing page numbers."""
+
+    if not _has_verified_findings(summary):
+        return (
+            "The analysis could not be verified. Substantive "
+            "contract findings are not presented in this report."
+        )
+
+    lines = (
+        list(summary.key_facts)
+        + list(summary.compliance)
+        + list(summary.suggestions)
+    )
+
+    if summary.risk is not None:
+        lines.extend(summary.risk.lines)
+
+    pages_by_label: dict[str, set[int]] = {}
+
+    for line in lines:
+        for citation in line.citations:
+            match = re.fullmatch(
+                r"(E\d+)\s+p\.(\d+)",
+                citation.strip(),
+            )
+
+            if match:
+                pages_by_label.setdefault(
+                    match.group(1), set()
+                ).add(int(match.group(2)))
+
+    def replace(match: re.Match) -> str:
+        label = match.group(1)
+        pages = pages_by_label.get(label)
+
+        if not pages:
+            return f"[{label}]"
+
+        return (
+            "(Page "
+            + ", ".join(str(page) for page in sorted(pages))
+            + f"; {label})"
+        )
+
+    return re.sub(
+        r"\[(E\d+)\]",
+        replace,
+        _plain(summary.overview),
+    )
+
+
+def _review_status(checked: ReleasedResult) -> str:
+    if checked.reviewed:
+        return "Human reviewed"
+
+    return "Released without human review"
+
+
+def _recommendations(checked: ReleasedResult):
+    """Avoid exposing substantive recommendations on failed verification."""
+
+    summary = checked.summary
+
+    if not _has_verified_findings(summary):
+        return _unique_text([
+            rec.text
+            for rec in checked.recommendations
+            if rec.source == "review"
+            and rec.code == "verification_failed"
+        ])
+
+    return _unique_text([
+        rec.text
+        for rec in checked.recommendations
+    ])
+
+
+# ---------------------------------------------------------------------------
+# ReportLab typography and components
+# ---------------------------------------------------------------------------
+
 def _styles() -> dict[str, ParagraphStyle]:
+    _register_fonts()
+
     body = ParagraphStyle(
         "LMBody",
-        fontName="Helvetica",
-        fontSize=10,
+        fontName=FONT_REGULAR,
+        fontSize=9.6,
         leading=15,
         textColor=DARK,
-        spaceAfter=6,
+        spaceAfter=7,
+        alignment=TA_LEFT,
         splitLongWords=True,
+        allowWidows=0,
+        allowOrphans=0,
     )
 
     return {
         "body": body,
+
         "title": ParagraphStyle(
             "LMTitle",
             parent=body,
-            fontName="Helvetica-Bold",
-            fontSize=25,
-            leading=30,
+            fontName=FONT_BOLD,
+            fontSize=26,
+            leading=33,
             textColor=NAVY,
             spaceAfter=10,
         ),
+
         "subtitle": ParagraphStyle(
             "LMSubtitle",
             parent=body,
             fontSize=11,
-            leading=16,
+            leading=17,
             textColor=SLATE,
-            spaceAfter=12,
+            spaceAfter=14,
         ),
+
+        "eyebrow": ParagraphStyle(
+            "LMEyebrow",
+            parent=body,
+            fontName=FONT_BOLD,
+            fontSize=8,
+            leading=12,
+            textColor=MUTED,
+            spaceAfter=8,
+        ),
+
         "heading": ParagraphStyle(
             "LMHeading",
             parent=body,
-            fontName="Helvetica-Bold",
-            fontSize=14,
-            leading=19,
+            fontName=FONT_BOLD,
+            fontSize=15,
+            leading=21,
             textColor=NAVY,
-            spaceBefore=16,
-            spaceAfter=9,
+            spaceBefore=17,
+            spaceAfter=10,
             keepWithNext=True,
         ),
-        "finding": ParagraphStyle(
-            "LMFinding",
+
+        "subheading": ParagraphStyle(
+            "LMSubheading",
             parent=body,
-            fontName="Helvetica-Bold",
-            fontSize=10,
-            leading=14,
-            spaceBefore=8,
-            spaceAfter=3,
+            fontName=FONT_BOLD,
+            fontSize=10.5,
+            leading=15,
+            textColor=NAVY,
+            spaceBefore=10,
+            spaceAfter=6,
             keepWithNext=True,
         ),
+
         "small": ParagraphStyle(
             "LMSmall",
             parent=body,
             fontSize=8,
             leading=12,
             textColor=SLATE,
+            spaceAfter=5,
         ),
+
+        "evidence": ParagraphStyle(
+            "LMEvidence",
+            parent=body,
+            fontSize=7.8,
+            leading=11.5,
+            textColor=MUTED,
+            leftIndent=11,
+            spaceAfter=9,
+        ),
+
         "bullet": ParagraphStyle(
             "LMBullet",
             parent=body,
-            leftIndent=12,
-            firstLineIndent=-9,
+            leftIndent=11,
+            firstLineIndent=-11,
+            spaceAfter=7,
         ),
+
         "table_header": ParagraphStyle(
             "LMTableHeader",
             parent=body,
-            fontName="Helvetica-Bold",
-            fontSize=9,
+            fontName=FONT_BOLD,
+            fontSize=8.5,
             leading=12,
-            textColor=colors.white,
+            textColor=WHITE,
             spaceAfter=0,
         ),
+
         "table_cell": ParagraphStyle(
             "LMTableCell",
             parent=body,
-            fontSize=9,
+            fontSize=8.8,
             leading=13,
             spaceAfter=0,
         ),
+
         "metric_label": ParagraphStyle(
             "LMMetricLabel",
             parent=body,
-            fontSize=8,
-            leading=11,
+            fontName=FONT_BOLD,
+            fontSize=7.2,
+            leading=10,
             textColor=SLATE,
-            spaceAfter=4,
+            spaceAfter=6,
         ),
+
         "metric_value": ParagraphStyle(
             "LMMetricValue",
             parent=body,
-            fontName="Helvetica-Bold",
+            fontName=FONT_BOLD,
             fontSize=12,
-            leading=16,
+            leading=17,
             textColor=NAVY,
             spaceAfter=0,
         ),
@@ -222,27 +716,30 @@ def _page_frame(canvas, doc) -> None:
         stroke=0,
     )
 
-    canvas.setFont("Helvetica-Bold", 11)
+    canvas.setFont(FONT_BOLD, 10)
     canvas.drawString(
         18 * mm,
-        height - 13 * mm,
+        height - 12 * mm,
         "LEGALMIND",
     )
 
     canvas.setFillColor(SLATE)
-    canvas.setFont("Helvetica", 8)
+    canvas.setFont(FONT_REGULAR, 7.5)
+
     canvas.drawRightString(
         width - 18 * mm,
-        height - 13 * mm,
-        "CONTRACT INTELLIGENCE",
+        height - 12 * mm,
+        "CONTRACT INTELLIGENCE REPORT",
     )
 
     canvas.setStrokeColor(BORDER)
+    canvas.setLineWidth(0.5)
+
     canvas.line(
         18 * mm,
-        height - 17 * mm,
+        height - 16 * mm,
         width - 18 * mm,
-        height - 17 * mm,
+        height - 16 * mm,
     )
 
     canvas.line(
@@ -252,11 +749,12 @@ def _page_frame(canvas, doc) -> None:
         15 * mm,
     )
 
-    canvas.setFont("Helvetica", 8)
+    canvas.setFont(FONT_REGULAR, 7.5)
+
     canvas.drawString(
         18 * mm,
         10 * mm,
-        "Confidential | LegalMind analysis",
+        "Confidential | Authorized recipients only",
     )
 
     canvas.drawRightString(
@@ -268,22 +766,23 @@ def _page_frame(canvas, doc) -> None:
     canvas.restoreState()
 
 
-def _table(
-    headers,
-    rows,
-    widths,
-    styles,
-) -> Table:
+def _table(headers, rows, widths, styles) -> Table:
     data = [
         [
-            Paragraph(_safe(item), styles["table_header"])
+            Paragraph(
+                _pdf_text(item),
+                styles["table_header"],
+            )
             for item in headers
         ]
     ]
 
     for row in rows:
         data.append([
-            Paragraph(_safe(item), styles["table_cell"])
+            Paragraph(
+                _pdf_text(item),
+                styles["table_cell"],
+            )
             for item in row
         ])
 
@@ -292,18 +791,24 @@ def _table(
         colWidths=widths,
         repeatRows=1,
         hAlign="LEFT",
+        splitByRow=1,
+        splitInRow=1,
     )
 
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-         [colors.white, LIGHT]),
+        (
+            "ROWBACKGROUNDS",
+            (0, 1),
+            (-1, -1),
+            [WHITE, LIGHT],
+        ),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING", (0, 0), (-1, -1), 7),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
-        ("LINEBELOW", (0, 0), (-1, -1), 0.4, BORDER),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.35, BORDER),
     ]))
 
     return table
@@ -315,11 +820,12 @@ def _metric_cards(metrics, width, styles) -> Table:
     for label, value, color in metrics:
         cells.append([
             Paragraph(
-                _safe(label),
+                _pdf_text(label),
                 styles["metric_label"],
             ),
             Paragraph(
-                f'<font color="{color}">{_safe(value)}</font>',
+                f'<font color="{color}">'
+                f"{_pdf_text(value)}</font>",
                 styles["metric_value"],
             ),
         ])
@@ -327,6 +833,7 @@ def _metric_cards(metrics, width, styles) -> Table:
     table = Table(
         [cells],
         colWidths=[width / len(cells)] * len(cells),
+        hAlign="LEFT",
     )
 
     table.setStyle(TableStyle([
@@ -334,8 +841,8 @@ def _metric_cards(metrics, width, styles) -> Table:
         ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
         ("INNERGRID", (0, 0), (-1, -1), 0.5, BORDER),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 10),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
         ("TOPPADDING", (0, 0), (-1, -1), 12),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
     ]))
@@ -343,8 +850,12 @@ def _metric_cards(metrics, width, styles) -> Table:
     return table
 
 
+# ---------------------------------------------------------------------------
+# Report service
+# ---------------------------------------------------------------------------
+
 class ReportService:
-    """Render released analysis results without inventing findings."""
+    """Generate authorized PDF and Markdown contract reports."""
 
     def ensure_released(
         self,
@@ -352,7 +863,8 @@ class ReportService:
     ) -> ReleasedResult:
         if released is None:
             raise ReportNotReadyError(
-                404, "Job not found"
+                404,
+                "Job not found",
             )
 
         if released.workflow != "full_analysis":
@@ -375,6 +887,10 @@ class ReportService:
 
         return released
 
+    # -----------------------------------------------------------------------
+    # Markdown export
+    # -----------------------------------------------------------------------
+
     def to_markdown(
         self,
         released: ReleasedResult,
@@ -383,125 +899,256 @@ class ReportService:
         risks=None,
     ) -> str:
         checked = self.ensure_released(released)
-        summary = checked.summary
 
-        parts = [
+        summary = checked.summary
+        orchestration = checked.orchestration
+        verified = _has_verified_findings(summary)
+
+        out: list[str] = [
             "# Contract Intelligence Report",
-            f"## Overall Summary\n{summary.overview}",
+            "",
+            f"**Report ID:** {_markdown_text(checked.job_id)}",
+            f"**Review status:** {_review_status(checked)}",
+            f"**Analysis status:** {_label(summary.status)}",
+            "",
+            "## Executive Summary",
+            "",
+            _markdown_text(_overview_text(summary)),
+            "",
+            _markdown_text(_risk_description(summary)),
+            "",
+            _markdown_text(_compliance_description(summary)),
+            "",
+            "## Key Contract Facts",
+            "",
         ]
 
-        if summary.key_facts:
-            parts.append(
-                "## Key Contract Facts\n"
-                + "\n".join(
-                    f"- {fact}"
-                    for fact in summary.key_facts
-                )
-            )
+        def append_lines(lines):
+            for line in _unique_lines(lines):
+                out.extend([
+                    f"- {_markdown_text(line.text)}",
+                    f"  - {_markdown_text(_evidence_text(line))}",
+                ])
 
-        if risks is not None:
-            lines = [
-                "## Risk Assessment "
-                f"(Overall: {risks.score.level.replace('_', ' ').upper()}, "
-                f"{risks.score.total_points} pts)"
-            ]
+        if verified and summary.key_facts:
+            for title, lines in _group_facts(
+                summary.key_facts
+            ).items():
+                if lines:
+                    out.extend([f"### {title}", ""])
+                    append_lines(lines)
+                    out.append("")
+        else:
+            out.extend([
+                "No verified contract facts are available.",
+                "",
+            ])
 
-            for finding in risks.findings:
-                detail = _clean_text(
-                    getattr(finding, "explanation", None),
-                    finding.detail,
-                )
+        out.extend([
+            "## Risk Assessment",
+            "",
+            _markdown_text(_risk_description(summary)),
+            "",
+        ])
 
-                lines.append(
-                    f"- **{finding.rule_name}** "
-                    f"({finding.severity}, "
-                    f"{finding.outcome.replace('_', ' ')}): "
-                    f"{detail}"
-                )
+        if verified and summary.risk is not None:
+            risk = summary.risk
 
-            for candidate in risks.candidates:
-                lines.append(
-                    f"- **{candidate.title}** "
-                    f"({candidate.category}, suggested): "
-                    f"{candidate.description}"
-                )
+            out.extend([
+                f"- Recorded level: {_label(risk.level)}",
+                f"- Risk points: {risk.total_points}",
+                f"- Assessment coverage: {risk.coverage:.0%}",
+                (
+                    "- Coverage status: Complete"
+                    if risk.complete
+                    else "- Coverage status: Incomplete"
+                ),
+                "",
+                _markdown_text(risk.note),
+                "",
+            ])
 
-            parts.append("\n".join(lines))
+            append_lines(risk.lines)
 
-        if compliance is not None:
-            lines = ["## Compliance Checks"]
+        out.extend([
+            "",
+            "## Compliance Checks",
+            "",
+            _markdown_text(_compliance_description(summary)),
+            "",
+        ])
 
-            for finding in compliance.findings:
-                detail = _clean_text(
-                    getattr(finding, "explanation", None),
-                    finding.detail,
-                )
+        if verified:
+            append_lines(summary.compliance)
 
-                lines.append(
-                    f"- **{finding.rule_name}** "
-                    f"({finding.status.replace('_', ' ')}): "
-                    f"{detail}"
-                )
+        out.extend([
+            "",
+            "## Evidence Verification",
+            "",
+            (
+                "**Verification result:** "
+                + _label(summary.verification_result)
+            ),
+        ])
 
-            parts.append("\n".join(lines))
-
-        recommendations = ["## Recommendations"]
-
-        for rec in checked.recommendations:
-            recommendations.append(f"- {rec.text}")
-
-        if checked.orchestration:
-            for ref in checked.orchestration.legal_references:
-                page = (
-                    f" (p. {ref.page_number})"
-                    if ref.page_number else ""
-                )
-
-                recommendations.append(
-                    f"- Statutory reference: "
-                    f"{ref.source_title}{page}"
-                )
-
-        if len(recommendations) > 1:
-            parts.append("\n".join(recommendations))
-
-        if summary.could_not_confirm:
-            parts.append(
-                "## Items Requiring Further Confirmation\n"
-                + "\n".join(
-                    f"- {item}"
-                    for item in summary.could_not_confirm
-                )
-            )
-
-        parts.append(
-            "## Human Review\n"
-            + (
-                "Human reviewed."
-                if checked.reviewed
-                else "Released without human review."
-            )
+        verification = (
+            orchestration.verification
+            if orchestration else None
         )
+
+        if verification is not None:
+            out.extend([
+                (
+                    "- Semantic verification: "
+                    + (
+                        "Performed"
+                        if verification.semantic_checked
+                        else "Not performed"
+                    )
+                ),
+                (
+                    "- Withheld findings: "
+                    f"{verification.withheld_count}"
+                ),
+            ])
+
+            for key, count in sorted(
+                verification.counts.items()
+            ):
+                out.append(
+                    f"- {_markdown_text(_label(key))}: {count}"
+                )
+
+        out.extend([
+            "",
+            "## Items Requiring Further Confirmation",
+            "",
+        ])
+
+        gaps = _unique_text(summary.could_not_confirm)
+
+        if gaps:
+            out.extend(
+                f"- {_markdown_text(item)}"
+                for item in gaps
+            )
+        else:
+            out.append(
+                "No additional unresolved items were recorded."
+            )
+
+        if verified and summary.suggestions:
+            out.extend([
+                "",
+                "## Potential Risks Requiring Investigation",
+                "",
+                "These are advisory observations, not confirmed risks.",
+                "",
+            ])
+
+            append_lines(summary.suggestions)
+
+        out.extend(["", "## Recommendations", ""])
+
+        recommendations = _recommendations(checked)
+
+        if recommendations:
+            out.extend(
+                f"- {_markdown_text(item)}"
+                for item in recommendations
+            )
+        else:
+            out.append(
+                "No additional recommendations were recorded."
+            )
+
+        out.extend([
+            "",
+            "## Legal and Statutory References",
+            "",
+            (
+                "Retrieved sources are provided for reference. "
+                "Their retrieval does not establish applicability "
+                "to every contract finding."
+            ),
+        ])
+
+        if orchestration:
+            for ref in orchestration.legal_references:
+                page = (
+                    f" | Page {ref.page_number}"
+                    if ref.page_number is not None
+                    else ""
+                )
+
+                out.append(
+                    "- "
+                    + _markdown_text(ref.source_title + page)
+                )
+
+                if ref.source_url:
+                    out.append(
+                        "  - "
+                        + _markdown_text(ref.source_url)
+                    )
+
+        out.extend([
+            "",
+            "## Human Review and Governance",
+            "",
+            _review_status(checked),
+            "",
+            (
+                "Overview source: "
+                + _label(summary.overview_source)
+            ),
+        ])
 
         if checked.reviewer_note:
-            parts.append(
-                f"Reviewer note: {checked.reviewer_note}"
-            )
+            out.extend([
+                "",
+                "**Reviewer note:** "
+                + _markdown_text(checked.reviewer_note),
+            ])
 
-        if checked.warnings:
-            parts.append(
-                "## Analysis Limitations\n"
-                + "\n".join(
-                    f"- {warning}"
-                    for warning in checked.warnings
-                )
-            )
+        out.extend(["", "## Analysis Limitations", ""])
 
-        parts.append(
-            f"## Disclaimer\n{summary.disclaimer}"
-        )
+        for warning in _unique_text(checked.warnings):
+            out.append(f"- {_markdown_text(warning)}")
 
-        return "\n\n".join(parts).strip() + "\n"
+        if orchestration:
+            out.extend([
+                "",
+                "## Technical Appendix",
+                "",
+                (
+                    "- Analysis duration: "
+                    f"{orchestration.duration_ms / 1000:.2f} seconds"
+                ),
+                f"- LLM calls: {orchestration.total_llm_calls}",
+                f"- Total tokens: {orchestration.total_tokens}",
+                (
+                    "- Estimated model cost: "
+                    f"USD {orchestration.estimated_cost_usd:.6f}"
+                    if orchestration.estimated_cost_usd is not None
+                    else "- Estimated model cost: Not available"
+                ),
+            ])
+
+        out.extend([
+            "",
+            "## Disclaimer",
+            "",
+            _markdown_text(summary.disclaimer),
+            "",
+            DISCLAIMER,
+        ])
+
+        return "\n".join(out).strip() + "\n"
+
+    # -----------------------------------------------------------------------
+    # PDF export
+    # -----------------------------------------------------------------------
 
     def to_pdf(
         self,
@@ -512,307 +1159,534 @@ class ReportService:
         risks=None,
     ) -> bytes:
         checked = self.ensure_released(released)
+
         summary = checked.summary
         orchestration = checked.orchestration
+        verified = _has_verified_findings(summary)
 
-        buf = BytesIO()
+        verification = (
+            orchestration.verification
+            if orchestration else None
+        )
+
         styles = _styles()
+        buffer = BytesIO()
 
         doc = SimpleDocTemplate(
-            buf,
+            buffer,
             pagesize=A4,
             leftMargin=18 * mm,
             rightMargin=18 * mm,
-            topMargin=24 * mm,
+            topMargin=23 * mm,
             bottomMargin=22 * mm,
             title="LegalMind Contract Intelligence Report",
             author="LegalMind",
-            subject="Evidence-grounded contract analysis",
+            subject="Evidence-based contract assessment",
+            allowSplitting=True,
+            pageCompression=1,
         )
 
         story = []
         width = doc.width
         section_number = 0
 
+        # -------------------------------------------------------------------
+        # Local rendering components
+        # -------------------------------------------------------------------
+
         def heading(text):
             nonlocal section_number
             section_number += 1
 
-            story.append(Paragraph(
-                f"{section_number:02d} / {_safe(text)}",
-                styles["heading"],
-            ))
-
-        def body(text):
             story.append(
-                Paragraph(_safe(text), styles["body"])
+                Paragraph(
+                    f"{section_number:02d} / {_pdf_text(text)}",
+                    styles["heading"],
+                )
             )
 
+        def subheading(text):
+            story.append(
+                Paragraph(
+                    _pdf_text(text),
+                    styles["subheading"],
+                )
+            )
+
+        def body(text):
+            if _plain(text):
+                story.append(
+                    Paragraph(
+                        _pdf_text(text),
+                        styles["body"],
+                    )
+                )
+
+        def small(text):
+            if _plain(text):
+                story.append(
+                    Paragraph(
+                        _pdf_text(text),
+                        styles["small"],
+                    )
+                )
+
         def bullet(text):
-            story.append(Paragraph(
-                f"&bull; {_safe(text)}",
-                styles["bullet"],
-            ))
+            if _plain(text):
+                story.append(
+                    Paragraph(
+                        f"&bull; {_pdf_text(text)}",
+                        styles["bullet"],
+                    )
+                )
 
-        def finding(title, status, detail, action=None):
-            color = _status_color(status)
+        def notice(title, text, color=AMBER):
+            story.append(
+                Paragraph(
+                    f'<font color="{color}">'
+                    f"<b>{_pdf_text(title)}</b>"
+                    "</font>",
+                    styles["subheading"],
+                )
+            )
+            body(text)
 
-            story.append(Paragraph(
-                f"{_safe(title)}"
-                f' &nbsp; <font color="{color}">'
-                f"[{_safe(_label(status))}]</font>",
-                styles["finding"],
-            ))
+        def evidence_line(line: SummaryLine):
+            content = [
+                Paragraph(
+                    f"&bull; {_pdf_text(line.text)}",
+                    styles["bullet"],
+                ),
+                Paragraph(
+                    _pdf_text(_evidence_text(line)),
+                    styles["evidence"],
+                ),
+            ]
 
-            body(detail or "No additional detail available.")
+            story.append(KeepTogether(content))
 
-            if action:
-                story.append(Paragraph(
-                    f"<b>Recommended action:</b> {_safe(action)}",
-                    styles["body"],
-                ))
+        def evidence_lines(lines):
+            for line in _unique_lines(lines):
+                evidence_line(line)
 
-        # Report identity.
-        story.append(Paragraph(
-            "CONTRACT INTELLIGENCE REPORT",
-            styles["small"],
-        ))
+        def table(headers, rows, fractions):
+            story.append(
+                _table(
+                    headers,
+                    rows,
+                    [width * fraction for fraction in fractions],
+                    styles,
+                )
+            )
+            story.append(Spacer(1, 8))
 
-        story.append(Paragraph(
-            "Contract Analysis Report",
-            styles["title"],
-        ))
+        # -------------------------------------------------------------------
+        # Report identity
+        # -------------------------------------------------------------------
 
-        story.append(Paragraph(
-            _safe(document_name or "Contract document"),
-            styles["subtitle"],
-        ))
+        story.append(
+            Paragraph(
+                "LEGAL INTELLIGENCE / CONFIDENTIAL",
+                styles["eyebrow"],
+            )
+        )
+
+        story.append(
+            Paragraph(
+                "Contract Analysis Report",
+                styles["title"],
+            )
+        )
+
+        story.append(
+            Paragraph(
+                _pdf_text(
+                    document_name or "Contract document"
+                ),
+                styles["subtitle"],
+            )
+        )
 
         generated = datetime.now(timezone.utc).strftime(
             "%d %B %Y, %H:%M UTC"
         )
 
-        story.append(Paragraph(
-            f"Report ID: {_safe(checked.job_id)}"
-            f"<br/>Generated: {_safe(generated)}",
-            styles["small"],
-        ))
-
-        story.append(Spacer(1, 8))
-
-        # Executive metrics.
-        risk_level = (
-            risks.score.level
-            if risks is not None
-            else "not_assessed"
-        )
-
-        risk_value = (
-            f"{_label(risk_level)} / {risks.score.total_points} pts"
-            if risks is not None
-            else "Not assessed"
-        )
-
-        verification = (
-            orchestration.verification
-            if orchestration
-            else None
-        )
-
-        verification_value = (
-            _label(verification.result)
-            if verification
-            else "Not available"
-        )
-
-        story.append(_metric_cards(
+        table(
+            ["Report identification", "Details"],
             [
+                ("Report ID", checked.job_id),
+                ("Generated", generated),
+                ("Review status", _review_status(checked)),
+                ("Analysis status", _label(summary.status)),
                 (
-                    "RISK ASSESSMENT",
-                    risk_value,
-                    _status_color(risk_level),
-                ),
-                (
-                    "VERIFICATION",
-                    verification_value,
-                    _status_color(
-                        verification.result
-                        if verification else ""
-                    ),
-                ),
-                (
-                    "HUMAN REVIEW",
-                    "Reviewed" if checked.reviewed
-                    else "Not required",
-                    GREEN if checked.reviewed else GRAY,
+                    "Overview source",
+                    _label(summary.overview_source),
                 ),
             ],
-            width,
-            styles,
-        ))
+            [0.32, 0.68],
+        )
 
-        # Executive summary.
+        # -------------------------------------------------------------------
+        # Executive assessment indicators
+        # -------------------------------------------------------------------
+
+        risk_value, risk_color = _risk_headline(summary)
+
+        coverage_value = (
+            f"{summary.risk.coverage:.0%}"
+            if verified and summary.risk is not None
+            else "Unavailable"
+        )
+
+        coverage_color = (
+            GREEN
+            if verified
+            and summary.risk is not None
+            and summary.risk.complete
+            else AMBER
+        )
+
+        verification_result = summary.verification_result
+
+        story.append(
+            _metric_cards(
+                [
+                    (
+                        "RISK CLASSIFICATION",
+                        risk_value,
+                        risk_color,
+                    ),
+                    (
+                        "RISK RULE COVERAGE",
+                        coverage_value,
+                        coverage_color,
+                    ),
+                    (
+                        "VERIFICATION",
+                        _label(verification_result),
+                        _status_color(verification_result),
+                    ),
+                ],
+                width,
+                styles,
+            )
+        )
+
+        story.append(Spacer(1, 6))
+
+        if not verified:
+            notice(
+                "Verification limitation",
+                (
+                    "The analysis did not pass verification. "
+                    "Substantive findings are suppressed. "
+                    "This report must not be relied upon as a "
+                    "verified assessment of the contract."
+                ),
+                RED,
+            )
+
+        elif summary.risk is not None and not summary.risk.complete:
+            notice(
+                "Incomplete risk assessment",
+                (
+                    "The recorded risk score covers only the "
+                    "assessed rules. Unassessed contractual "
+                    "provisions may introduce additional risks."
+                ),
+            )
+
+        # -------------------------------------------------------------------
+        # 01 - Executive summary
+        # -------------------------------------------------------------------
+
         heading("Executive Summary")
-        body(summary.overview)
 
-        # Contract facts.
+        subheading("Contract overview")
+        body(_overview_text(summary))
+
+        groups = (
+            _group_facts(summary.key_facts)
+            if verified
+            else _group_facts([])
+        )
+
+        if verified:
+            parties = groups["Contracting Parties"]
+            terms = groups["Commercial and Legal Terms"]
+
+            if parties:
+                subheading("Identified contracting parties")
+                evidence_lines(parties)
+
+            if terms:
+                subheading("Principal commercial and legal terms")
+                evidence_lines(terms)
+
+        subheading("Risk assessment conclusion")
+        body(_risk_description(summary))
+
+        subheading("Compliance assessment conclusion")
+        body(_compliance_description(summary))
+
+        subheading("Evidence and assessment limitations")
+
+        if verification is not None:
+            body(
+                f"The verification process recorded "
+                f"{verification.withheld_count} withheld "
+                "finding(s). Withheld substantive content is "
+                "not reproduced in this report."
+            )
+
+            if not verification.semantic_checked:
+                body(
+                    "Semantic verification was not performed. "
+                    "Evidence validation should not be interpreted "
+                    "as independent confirmation of legal meaning."
+                )
+
+        if summary.could_not_confirm:
+            body(
+                "Some contractual information requires further "
+                "confirmation. The unresolved items are listed "
+                "in the evidence verification section."
+            )
+
+        if not summary.could_not_confirm and verified:
+            body(
+                "No additional unresolved items were recorded "
+                "in the released summary. This does not establish "
+                "that every contract provision was assessed."
+            )
+
+        # -------------------------------------------------------------------
+        # 02 - Key contract facts
+        # -------------------------------------------------------------------
+
         heading("Key Contract Facts")
 
-        if summary.key_facts:
-            for fact in summary.key_facts:
-                bullet(fact)
+        body(
+            "The following information is drawn from the released "
+            "verification-filtered summary. Evidence references "
+            "identify the supporting document passages."
+        )
+
+        if verified and summary.key_facts:
+            for title, lines in groups.items():
+                if lines:
+                    subheading(title)
+                    evidence_lines(lines)
         else:
             body("No verified contract facts are available.")
 
-        # Risk assessment.
+        # -------------------------------------------------------------------
+        # 03 - Risk assessment
+        # -------------------------------------------------------------------
+
         heading("Risk Assessment")
 
-        if risks is None:
-            body("Risk assessment is not available.")
-        else:
-            body(
-                f"Overall risk: {_label(risks.score.level)}. "
-                f"Total risk points: {risks.score.total_points}."
+        body(_risk_description(summary))
+
+        if verified and summary.risk is not None:
+            risk = summary.risk
+
+            table(
+                ["Risk assessment measure", "Recorded result"],
+                [
+                    ("Recorded risk level", _label(risk.level)),
+                    ("Risk points", risk.total_points),
+                    ("Rule coverage", f"{risk.coverage:.0%}"),
+                    (
+                        "Assessment completeness",
+                        "Complete" if risk.complete else "Incomplete",
+                    ),
+                ],
+                [0.58, 0.42],
             )
 
-            counts = {}
+            body(risk.note)
 
-            for item in risks.findings:
-                counts[item.outcome] = (
-                    counts.get(item.outcome, 0) + 1
-                )
+            subheading("Recorded risk findings")
 
-            if counts:
-                story.append(_table(
-                    ["Assessment outcome", "Findings"],
-                    [
-                        (_label(key), value)
-                        for key, value in sorted(counts.items())
-                    ],
-                    [width * 0.75, width * 0.25],
-                    styles,
-                ))
-
-            for item in risks.findings:
-                finding(
-                    f"{item.rule_name} | Severity: {_label(item.severity)}",
-                    item.outcome,
-                    _clean_text(
-                        getattr(item, "explanation", None),
-                        item.detail,
-                    ),
-                    getattr(item, "recommended_action", None),
-                )
-
-            if risks.candidates:
-                story.append(Paragraph(
-                    "Additional suggested risks",
-                    styles["finding"],
-                ))
-
+            if risk.lines:
+                evidence_lines(risk.lines)
+            else:
                 body(
-                    "These observations are advisory and are "
-                    "not included in the configured rule score."
+                    "No triggered risk findings are present "
+                    "in the released summary. This does not "
+                    "establish that the contract is risk-free."
                 )
 
-                for item in risks.candidates:
-                    finding(
-                        item.title,
-                        "suggested",
-                        item.description,
-                    )
+        if verified and summary.suggestions:
+            subheading("Additional potential risks")
 
-        # Compliance.
+            body(
+                "These advisory observations require further "
+                "investigation. They are not confirmed risk "
+                "findings and are not included in the recorded "
+                "rule-based risk score."
+            )
+
+            evidence_lines(summary.suggestions)
+
+        # -------------------------------------------------------------------
+        # 04 - Compliance assessment
+        # -------------------------------------------------------------------
+
         heading("Compliance Checks")
 
-        if compliance is None:
-            body("Compliance assessment is not available.")
-        else:
-            if compliance.status_counts:
-                story.append(_table(
-                    ["Compliance status", "Findings"],
-                    [
-                        (_label(key), value)
-                        for key, value in sorted(
-                            compliance.status_counts.items()
-                        )
-                    ],
-                    [width * 0.75, width * 0.25],
-                    styles,
-                ))
+        body(_compliance_description(summary))
 
-            for item in compliance.findings:
-                finding(
-                    item.rule_name,
-                    item.status,
-                    _clean_text(
-                        getattr(item, "explanation", None),
-                        item.detail,
-                    ),
-                    getattr(item, "recommended_action", None),
-                )
-
-            body(
-                "These checks reflect the configured policy "
-                "rules. They do not establish comprehensive "
-                "legal or regulatory compliance."
+        if verified and summary.compliance:
+            compliance_lines = _unique_lines(
+                summary.compliance
             )
 
-        # Evidence verification.
+            unmet = [
+                line for line in compliance_lines
+                if line.text.startswith("Not met:")
+            ]
+
+            met = [
+                line for line in compliance_lines
+                if line.text.startswith("Met:")
+            ]
+
+            other = [
+                line for line in compliance_lines
+                if not line.text.startswith(
+                    ("Met:", "Not met:")
+                )
+            ]
+
+            table(
+                ["Released compliance outcome", "Count"],
+                [
+                    ("Policy checks met", len(met)),
+                    ("Policy checks not met", len(unmet)),
+                    ("Other released observations", len(other)),
+                ],
+                [0.76, 0.24],
+            )
+
+            if unmet:
+                subheading("Policy exceptions and corrective actions")
+                evidence_lines(unmet)
+
+            if met:
+                subheading("Policy requirements recorded as met")
+                evidence_lines(met)
+
+            if other:
+                subheading("Additional compliance observations")
+                evidence_lines(other)
+
+        body(
+            "The absence of a non-compliant finding must not "
+            "be interpreted as proof of legal compliance. "
+            "Unresolved and unassessed requirements may require "
+            "targeted document review."
+        )
+
+        # -------------------------------------------------------------------
+        # 05 - Verification
+        # -------------------------------------------------------------------
+
         heading("Evidence Verification")
 
-        if verification:
-            story.append(_table(
+        if verification is not None:
+            rows = [
+                (
+                    "Verification result",
+                    _label(verification.result),
+                ),
+                (
+                    "Semantic verification",
+                    "Performed"
+                    if verification.semantic_checked
+                    else "Not performed",
+                ),
+                (
+                    "Withheld findings",
+                    verification.withheld_count,
+                ),
+            ]
+
+            rows.extend(
+                (_label(key), value)
+                for key, value in sorted(
+                    verification.counts.items()
+                )
+            )
+
+            table(
                 ["Verification measure", "Result"],
-                [
-                    ("Overall result", _label(verification.result)),
-                    (
-                        "Semantic verification",
-                        "Performed" if verification.semantic_checked
-                        else "Not performed",
-                    ),
-                    (
-                        "Withheld findings",
-                        verification.withheld_count,
-                    ),
-                    *[
-                        (_label(key), value)
-                        for key, value in sorted(
-                            verification.counts.items()
-                        )
-                    ],
-                ],
-                [width * 0.65, width * 0.35],
-                styles,
-            ))
+                rows,
+                [0.66, 0.34],
+            )
 
             if verification.issue_codes:
-                body("Recorded verification issues:")
+                subheading("Recorded verification issue categories")
 
-                for code in verification.issue_codes:
+                for code in _unique_text(
+                    verification.issue_codes
+                ):
                     bullet(_label(code))
+
         else:
-            body("Verification metadata is not available.")
+            body(
+                "Detailed verification metadata is unavailable "
+                "for this analysis."
+            )
 
-        if summary.could_not_confirm:
-            story.append(Paragraph(
-                "Items requiring further confirmation",
-                styles["finding"],
-            ))
+        subheading("Items requiring further confirmation")
 
-            for item in summary.could_not_confirm:
+        gaps = _unique_text(summary.could_not_confirm)
+
+        if gaps:
+            for item in gaps:
                 bullet(item)
-
-        # Recommendations.
-        heading("Recommendations")
-
-        if checked.recommendations:
-            for rec in checked.recommendations:
-                bullet(rec.text)
         else:
-            body("No additional recommendations were recorded.")
+            body(
+                "No additional unresolved items were recorded "
+                "in the released summary."
+            )
 
-        # Statutory references.
+        # -------------------------------------------------------------------
+        # 06 - Recommendations
+        # -------------------------------------------------------------------
+
+        heading("Recommendations and Next Actions")
+
+        recommendations = _recommendations(checked)
+
+        if recommendations:
+            body(
+                "The following actions were recorded by the "
+                "released analysis and review workflow."
+            )
+
+            for index, recommendation in enumerate(
+                recommendations,
+                start=1,
+            ):
+                story.append(
+                    Paragraph(
+                        f"<b>{index:02d}.</b> "
+                        f"{_pdf_text(recommendation)}",
+                        styles["body"],
+                    )
+                )
+        else:
+            body(
+                "No additional recommendations were recorded."
+            )
+
+        # -------------------------------------------------------------------
+        # 07 - Legal research
+        # -------------------------------------------------------------------
+
         heading("Legal and Statutory References")
 
         references = (
@@ -823,113 +1697,195 @@ class ReportService:
         if references:
             body(
                 "The following sources were retrieved during "
-                "legal research. Retrieval alone does not "
-                "establish applicability to every finding."
+                "legal research. These references are not "
+                "independent legal opinions and do not establish "
+                "the applicability of a statute to every finding."
             )
 
+            grouped_references = {}
+
             for ref in references:
-                page = (
-                    f" | Page {ref.page_number}"
-                    if ref.page_number else ""
+                key = (
+                    _plain(ref.source_title),
+                    _plain(ref.source_url),
                 )
 
-                story.append(Paragraph(
-                    f"<b>{_safe(ref.source_title)}</b>"
-                    f"{_safe(page)}",
-                    styles["body"],
-                ))
+                pages = grouped_references.setdefault(
+                    key,
+                    set(),
+                )
 
-                if ref.source_url:
-                    story.append(Paragraph(
-                        _safe(ref.source_url),
-                        styles["small"],
-                    ))
+                if ref.page_number is not None:
+                    pages.add(ref.page_number)
+
+            for (title, url), pages in grouped_references.items():
+                subheading(title or "Reference source")
+
+                if pages:
+                    body(
+                        "Retrieved source pages: "
+                        + ", ".join(
+                            str(page)
+                            for page in sorted(pages)
+                        )
+                    )
+
+                if url:
+                    small(url)
+
         else:
-            body("No statutory references were recorded.")
+            body(
+                "No statutory reference sources were recorded."
+            )
 
-        # Human-review governance.
+        # -------------------------------------------------------------------
+        # 08 - Governance
+        # -------------------------------------------------------------------
+
         heading("Human Review and Governance")
 
-        body(
-            "Human review completed."
-            if checked.reviewed
-            else "Released without a required human review."
-        )
+        body(_review_status(checked))
 
-        body(
-            f"Overview source: {_label(summary.overview_source)}."
-        )
+        if checked.reviewed:
+            body(
+                "The result has passed the configured "
+                "human-review release process. This does not "
+                "constitute a legal certification or guarantee "
+                "that every contractual issue has been resolved."
+            )
 
         if checked.reviewer_note:
-            story.append(Paragraph(
-                "<b>Reviewer note:</b> "
-                + _safe(checked.reviewer_note),
-                styles["body"],
-            ))
+            subheading("Reviewer comments")
+            body(checked.reviewer_note)
 
-        # Orchestration metrics.
-        heading("Analysis Metadata")
+        small(
+            "Executive overview source: "
+            + _label(summary.overview_source)
+        )
 
-        if orchestration:
-            story.append(_table(
-                ["Measure", "Recorded value"],
+        # -------------------------------------------------------------------
+        # 09 - Limitations
+        # -------------------------------------------------------------------
+
+        heading("Assessment Scope and Limitations")
+
+        for warning in _unique_text(checked.warnings):
+            bullet(warning)
+
+        body(summary.disclaimer)
+        body(DISCLAIMER)
+
+        # -------------------------------------------------------------------
+        # Technical appendix
+        # -------------------------------------------------------------------
+
+        if orchestration is not None:
+            story.append(PageBreak())
+
+            story.append(
+                Paragraph(
+                    "APPENDIX A / TECHNICAL RECORD",
+                    styles["eyebrow"],
+                )
+            )
+
+            story.append(
+                Paragraph(
+                    "Analysis Execution Record",
+                    styles["title"],
+                )
+            )
+
+            body(
+                "Operational metadata is provided for auditability "
+                "and performance monitoring. These measurements "
+                "do not determine legal accuracy."
+            )
+
+            estimated_cost = (
+                f"USD {orchestration.estimated_cost_usd:.6f}"
+                if orchestration.estimated_cost_usd is not None
+                else "Not available"
+            )
+
+            table(
+                ["Execution measure", "Recorded value"],
                 [
                     (
                         "Analysis duration",
                         f"{orchestration.duration_ms / 1000:.2f} seconds",
                     ),
-                    ("LLM calls", orchestration.total_llm_calls),
-                    ("Total tokens", orchestration.total_tokens),
+                    (
+                        "Total model calls",
+                        orchestration.total_llm_calls,
+                    ),
+                    (
+                        "Total tokens",
+                        orchestration.total_tokens,
+                    ),
                     (
                         "Estimated model cost",
-                        f"USD {orchestration.estimated_cost_usd:.6f}",
+                        estimated_cost,
                     ),
-                    ("Guardrail blocks", orchestration.guardrail_blocks),
-                    ("Guardrail flags", orchestration.guardrail_flags),
+                    (
+                        "Guardrail blocks",
+                        orchestration.guardrail_blocks,
+                    ),
+                    (
+                        "Guardrail flags",
+                        orchestration.guardrail_flags,
+                    ),
+                    (
+                        "Human review required",
+                        "Yes"
+                        if orchestration.needs_human_review
+                        else "No",
+                    ),
                 ],
-                [width * 0.60, width * 0.40],
-                styles,
-            ))
+                [0.60, 0.40],
+            )
 
             if orchestration.steps:
-                story.append(Spacer(1, 10))
+                subheading("Agent execution records")
 
-                story.append(_table(
-                    ["Agent", "Status", "Seconds", "Tokens"],
+                table(
+                    [
+                        "Agent",
+                        "Status",
+                        "Seconds",
+                        "Calls",
+                        "Tokens",
+                    ],
                     [
                         (
                             _label(step.agent),
                             _label(step.status),
                             f"{step.duration_ms / 1000:.2f}",
+                            step.llm_calls,
                             step.tokens,
                         )
                         for step in orchestration.steps
                     ],
-                    [
-                        width * 0.43,
-                        width * 0.19,
-                        width * 0.19,
-                        width * 0.19,
-                    ],
-                    styles,
-                ))
-        else:
-            body("Orchestration metadata is not available.")
+                    [0.34, 0.18, 0.17, 0.13, 0.18],
+                )
 
-        # Limitations.
-        heading("Limitations and Disclaimer")
+                small(
+                    "Agent durations may overlap because workflow "
+                    "stages can execute concurrently."
+                )
 
-        for warning in checked.warnings:
-            bullet(warning)
+            if orchestration.review_codes:
+                subheading("Review trigger categories")
 
-        body(summary.disclaimer)
+                for code in _unique_text(
+                    orchestration.review_codes
+                ):
+                    bullet(_label(code))
 
-        story.append(Paragraph(
-            "This report is an automated contract analysis "
-            "and should not replace independent professional "
-            "legal judgment.",
-            styles["small"],
-        ))
+            small(
+                "Model cost is an estimate and may differ "
+                "from actual provider billing."
+            )
 
         doc.build(
             story,
@@ -937,4 +1893,4 @@ class ReportService:
             onLaterPages=_page_frame,
         )
 
-        return buf.getvalue()
+        return buffer.getvalue()
