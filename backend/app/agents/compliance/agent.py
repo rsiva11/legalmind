@@ -1,39 +1,99 @@
+"""Deterministic governed compliance assessment."""
+
 import logging
 
+from collections import Counter
+
 from app.agents.base_agent import BaseAgent
-from app.agents.compliance.prompts import build_messages
 from app.agents.compliance.schemas import (
-    ComplianceExplanationDraft,
     ComplianceInput,
     ComplianceReport,
     ReviewedFinding,
 )
-from app.business_logic.compliance_rules import evaluate, load_rules
-from app.rule_governance.fallback import legacy_rule_fallback_allowed
+from app.business_logic.compliance_rules import (
+    evaluate,
+    load_rules,
+)
+from app.rule_governance.fallback import (
+    legacy_rule_fallback_allowed,
+)
+
 
 logger = logging.getLogger(__name__)
 
-EXPLAINABLE = ("non_compliant", "needs_review")
-NOT_FOUND_ACTION = (
-    "Run a targeted search of the document or review it manually "
-    "before drawing a conclusion."
+
+EXPLAINABLE = (
+    "non_compliant",
+    "needs_review",
 )
-MAX_OUTPUT_TOKENS = 1200
+
+NOT_FOUND_ACTION = (
+    "Perform a targeted review of the original "
+    "contract before drawing a compliance conclusion."
+)
+
+NEEDS_REVIEW_ACTION = (
+    "Confirm the relevant contractual wording "
+    "and configured requirement through manual review."
+)
+
+NON_COMPLIANT_ACTION = (
+    "Review the recorded policy exception with "
+    "the responsible legal or compliance team. "
+    "Determine whether corrective action or an "
+    "approved exception is appropriate."
+)
 
 
-class ComplianceAgent(BaseAgent[ComplianceInput, ComplianceReport]):
+def _suggested_action(
+    status: str,
+) -> str | None:
+
+    if status == "non_compliant":
+        return NON_COMPLIANT_ACTION
+
+    if status == "needs_review":
+        return NEEDS_REVIEW_ACTION
+
+    if status == "not_found":
+        return NOT_FOUND_ACTION
+
+    return None
+
+
+class ComplianceAgent(
+    BaseAgent[ComplianceInput, ComplianceReport]
+):
+
     name = "compliance"
+
     description = (
-        "Evaluates a contract analysis against policy rules "
-        "and explains the findings"
+        "Evaluates governed compliance rules "
+        "using deterministic contractual evidence"
     )
+
     input_schema = ComplianceInput
     output_schema = ComplianceReport
 
-    async def execute(self, data: ComplianceInput) -> ComplianceReport:
+    async def execute(
+        self,
+        data: ComplianceInput,
+    ) -> ComplianceReport:
+
+        if (
+            data.document_id
+            != data.analysis.document_id
+        ):
+            raise ValueError(
+                "Compliance document identity mismatch"
+            )
+
         if data.rules is not None:
+
             rules = data.rules
+
         else:
+
             if not legacy_rule_fallback_allowed():
                 raise RuntimeError(
                     "Governed compliance rules are required"
@@ -41,75 +101,67 @@ class ComplianceAgent(BaseAgent[ComplianceInput, ComplianceReport]):
 
             rules = load_rules()
 
-        # Deterministic: statuses are final here.
-        findings = evaluate(data.analysis, rules)
+        if not rules:
+            raise ValueError(
+                "No compliance rules configured"
+            )
 
-        to_explain = [
-            finding
-            for finding in findings
-            if finding.status in EXPLAINABLE
+        rule_ids = [
+            rule.id
+            for rule in rules
         ]
 
-        explanations = {}
-
-        if to_explain:
-            draft = await self.ask_structured(
-                build_messages(to_explain),
-                ComplianceExplanationDraft,
-                max_tokens=MAX_OUTPUT_TOKENS,
+        if len(rule_ids) != len(set(rule_ids)):
+            raise ValueError(
+                "Duplicate compliance rule identifiers"
             )
 
-            allowed = {
-                finding.rule_id
-                for finding in to_explain
-            }
+        findings = evaluate(
+            data.analysis,
+            rules,
+        )
 
-            explanations = {
-                explanation.rule_id: explanation
-                for explanation in draft.explanations
-                if explanation.rule_id in allowed
-            }
+        actual_ids = [
+            finding.rule_id
+            for finding in findings
+        ]
 
-            missing = allowed - explanations.keys()
-
-            if missing:
-                logger.warning(
-                    "Compliance agent: %d findings got no explanation",
-                    len(missing),
-                )
-
-        reviewed: list[ReviewedFinding] = []
-
-        for finding in findings:
-            explanation = explanations.get(finding.rule_id)
-
-            action = (
-                explanation.suggested_action
-                if explanation
-                else None
+        if (
+            len(actual_ids) != len(rule_ids)
+            or set(actual_ids) != set(rule_ids)
+        ):
+            raise RuntimeError(
+                "Compliance rule evaluation is incomplete"
             )
 
-            if finding.status == "not_found":
-                action = NOT_FOUND_ACTION
-
-            reviewed.append(
-                ReviewedFinding(
-                    **finding.model_dump(),
-                    explanation=(
-                        explanation.explanation
-                        if explanation
-                        else None
-                    ),
-                    suggested_action=action,
-                )
+        reviewed = [
+            ReviewedFinding(
+                **finding.model_dump(),
+                explanation=None,
+                suggested_action=_suggested_action(
+                    finding.status
+                ),
             )
+            for finding in findings
+        ]
 
-        counts: dict[str, int] = {}
-
-        for finding in reviewed:
-            counts[finding.status] = (
-                counts.get(finding.status, 0) + 1
+        counts = dict(
+            Counter(
+                finding.status
+                for finding in reviewed
             )
+        )
+
+        logger.info(
+            "Compliance completed: "
+            "rules=%d met=%d unmet=%d "
+            "needs_review=%d not_found=%d llm_calls=0",
+            len(rules),
+            counts.get("compliant", 0),
+            counts.get("non_compliant", 0),
+            counts.get("needs_review", 0),
+            counts.get("not_found", 0),
+        )
 
         return ComplianceReport(
             document_id=data.document_id,

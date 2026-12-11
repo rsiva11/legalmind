@@ -11,6 +11,10 @@ from pydantic import BaseModel
 
 from app.agents.base_agent import BaseAgent
 
+from app.agents.contract.completeness import (
+    build_completeness,
+)
+
 from app.agents.contract.prompts import build_messages
 
 from app.agents.contract.schemas import (
@@ -22,6 +26,15 @@ from app.agents.contract.schemas import (
     ContractObligationsExtraction,
     EvidenceRef,
     TARGET_QUOTE_LENGTH,
+)
+
+from app.agents.contract.stage_recovery import (
+    StageName,
+    StageOutcome,
+    ExtractionUnavailableError,
+    merge_completed_outputs,
+    recover_stage,
+    require_usable_extraction,
 )
 
 from app.agents.contract.token_budget import (
@@ -42,9 +55,16 @@ from app.utils.text_utils import (
 logger = logging.getLogger(__name__)
 
 
+# Retained for compatibility with existing imports.
 FACTS_MAX_TOKENS = 1200
 CLAUSES_MAX_TOKENS = 1800
 OBLIGATIONS_MAX_TOKENS = 1600
+
+
+# Do not enable until downstream rule evaluation,
+# summary generation and release controls support
+# incomplete extraction explicitly.
+PARTIAL_EXTRACTION_ENABLED = False
 
 
 FACT_FIELDS = (
@@ -491,6 +511,7 @@ class ContractAgent(
         ContractAnalysis,
     ]
 ):
+    """Extract and ground contractual information."""
 
     name = "contract"
 
@@ -597,6 +618,108 @@ class ContractAgent(
 
         return result
 
+    async def _execute_stage(
+        self,
+        stage: StageName,
+        data: ContractAnalysisInput,
+        schema: type[SchemaT],
+        max_tokens: int,
+    ) -> StageOutcome[SchemaT]:
+        """Execute a stage and capture recoverable failures."""
+
+        return await recover_stage(
+            stage=stage,
+            schema=schema,
+            operation=lambda: self._extract_stage(
+                stage,
+                data,
+                schema,
+                max_tokens,
+            ),
+        )
+
+    async def _execute_stages(
+        self,
+        data: ContractAnalysisInput,
+        budgets: dict[str, int],
+    ) -> list[StageOutcome]:
+        """Run independent extraction stages concurrently.
+
+        Structured-output failures become stage outcomes.
+        Unexpected failures cancel sibling tasks and
+        propagate through TaskGroup.
+        """
+
+        async with asyncio.TaskGroup() as group:
+
+            facts_task = group.create_task(
+                self._execute_stage(
+                    "facts",
+                    data,
+                    ContractFactsExtraction,
+                    budgets["facts"],
+                ),
+                name="contract:facts",
+            )
+
+            clauses_task = group.create_task(
+                self._execute_stage(
+                    "clauses",
+                    data,
+                    ContractClausesExtraction,
+                    budgets["clauses"],
+                ),
+                name="contract:clauses",
+            )
+
+            obligations_task = group.create_task(
+                self._execute_stage(
+                    "obligations",
+                    data,
+                    ContractObligationsExtraction,
+                    budgets["obligations"],
+                ),
+                name="contract:obligations",
+            )
+
+        return [
+            facts_task.result(),
+            clauses_task.result(),
+            obligations_task.result(),
+        ]
+
+    @staticmethod
+    def _validate_stage_outcomes(
+        outcomes: list[StageOutcome],
+    ) -> None:
+        """Enforce the current extraction release policy."""
+
+        require_usable_extraction(outcomes)
+
+        failed_stages = [
+            outcome.stage
+            for outcome in outcomes
+            if not outcome.completed
+        ]
+
+        if not failed_stages:
+            return
+
+        logger.warning(
+            "Contract extraction incomplete: "
+            "failed_stages=%s "
+            "partial_extraction_enabled=%s",
+            failed_stages,
+            PARTIAL_EXTRACTION_ENABLED,
+        )
+
+        if not PARTIAL_EXTRACTION_ENABLED:
+
+            raise ExtractionUnavailableError(
+                "Required contract extraction stages "
+                "did not complete"
+            )
+
     async def execute(
         self,
         data: ContractAnalysisInput,
@@ -605,6 +728,7 @@ class ContractAgent(
 
         started = time.perf_counter()
 
+        # Validate document identity before any LLM call.
         for evidence in data.context.evidence:
 
             if evidence.document_id != data.document_id:
@@ -617,20 +741,16 @@ class ContractAgent(
             data.context
         )
 
-        base = {
-            "document_id": data.document_id,
-            "evidence_labels": list(lookup),
-            "context_truncated": data.context.truncated,
-        }
-
         if not lookup:
 
             logger.warning(
-                "Contract extraction skipped: "
+                "Contract extraction unavailable: "
                 "no evidence available"
             )
 
-            return ContractAnalysis(**base)
+            raise ExtractionUnavailableError(
+                "No document evidence available"
+            )
 
         if not data.context.text.strip():
 
@@ -660,53 +780,24 @@ class ContractAgent(
             sum(budgets.values()),
         )
 
-        # Preserve all retrieved evidence for every stage.
-        # Fail closed if a required extraction stage fails.
-
-        async with asyncio.TaskGroup() as group:
-
-            facts_task = group.create_task(
-                self._extract_stage(
-                    "facts",
-                    data,
-                    ContractFactsExtraction,
-                    budgets["facts"],
-                ),
-                name="contract:facts",
-            )
-
-            clauses_task = group.create_task(
-                self._extract_stage(
-                    "clauses",
-                    data,
-                    ContractClausesExtraction,
-                    budgets["clauses"],
-                ),
-                name="contract:clauses",
-            )
-
-            obligations_task = group.create_task(
-                self._extract_stage(
-                    "obligations",
-                    data,
-                    ContractObligationsExtraction,
-                    budgets["obligations"],
-                ),
-                name="contract:obligations",
-            )
-
-        facts = facts_task.result()
-
-        clauses = clauses_task.result()
-
-        obligations = obligations_task.result()
-
-        extraction = ContractExtraction(
-            **facts.model_dump(),
-            **clauses.model_dump(),
-            **obligations.model_dump(),
+        outcomes = await self._execute_stages(
+            data,
+            budgets,
         )
 
+        self._validate_stage_outcomes(
+            outcomes
+        )
+
+        merged = merge_completed_outputs(
+            outcomes
+        )
+
+        extraction = ContractExtraction.model_validate(
+            merged
+        )
+
+        # Preserve existing clause-focus behaviour.
         if data.focus:
 
             allowed = set(data.focus)
@@ -735,10 +826,20 @@ class ContractAgent(
                 dropped,
             )
 
+        completeness = build_completeness(
+            outcomes,
+            context_truncated=data.context.truncated,
+            dropped_unverified=dropped,
+            evidence_count=len(lookup),
+        )
+
         result = ContractAnalysis(
             **grounded.model_dump(),
-            **base,
+            document_id=data.document_id,
+            evidence_labels=list(lookup),
+            context_truncated=data.context.truncated,
             dropped_unverified=dropped,
+            completeness=completeness,
         )
 
         logger.info(
@@ -746,7 +847,12 @@ class ContractAgent(
             "duration_ms=%d evidence_count=%d "
             "parties=%d facts=%d clauses=%d "
             "obligations=%d dropped_unverified=%d "
-            "context_truncated=%s",
+            "context_truncated=%s "
+            "extraction_status=%s "
+            "completed_stages=%s "
+            "incomplete_stages=%s "
+            "stage_coverage=%.3f "
+            "requires_extraction_review=%s",
             int(
                 (
                     time.perf_counter()
@@ -763,6 +869,11 @@ class ContractAgent(
             len(grounded.obligations),
             dropped,
             data.context.truncated,
+            completeness.status,
+            completeness.completed_stages,
+            completeness.incomplete_stages,
+            completeness.stage_coverage,
+            result.requires_extraction_review,
         )
 
         return result

@@ -1,5 +1,4 @@
-
-"""Deterministic rule evaluation using verified contract evidence."""
+"""Coverage-aware rule recomputation using verified evidence."""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -35,21 +34,27 @@ UNCONFIRMED_RISK_ACTION = (
     "before determining the risk outcome."
 )
 
+WITHHELD_DETAIL = (
+    "Supporting contractual information could not "
+    "be verified. The rule outcome remains unresolved "
+    "and requires manual review."
+)
+
 
 @dataclass(frozen=True)
 class VerifiedEvaluation:
-    """Recomputed reports and their verified evidence projection."""
+    """Recomputed reports and their evidence projection."""
 
     projection: VerifiedProjection
-
     compliance: ComplianceReport | None
-
     risk: RiskReport | None
-
     changed_finding_ids: tuple[str, ...]
 
 
-def _validate_rules(rules, category: str) -> None:
+def _validate_rules(
+    rules,
+    category: str,
+) -> None:
     if not rules:
         raise ValueError(
             f"No {category} rules supplied"
@@ -103,26 +108,52 @@ def _validate_report(
         )
 
 
-def _base_data(
-    finding,
-    excluded_fields: set[str],
-) -> dict:
+def _base_data(finding) -> dict:
     return finding.model_dump(
-        exclude=excluded_fields,
+        exclude={
+            "explanation",
+            "suggested_action",
+        },
         mode="python",
     )
 
 
+def _affected_by_verification(
+    rule: ComplianceRule,
+    original_analysis: ContractAnalysis,
+    projection: VerifiedProjection,
+) -> bool:
+    """Determine whether verification removed rule inputs."""
+
+    excluded = set(
+        projection.excluded_item_ids
+    )
+
+    if rule.check == "clause_present":
+        return any(
+            clause.clause_type == rule.clause_type
+            and f"clause:{index}" in excluded
+            for index, clause in enumerate(
+                original_analysis.clauses
+            )
+        )
+
+    if rule.field is not None:
+        return f"fact:{rule.field}" in excluded
+
+    return False
+
+
 def _recompute_compliance(
-    analysis: ContractAnalysis,
+    original_analysis: ContractAnalysis,
+    projection: VerifiedProjection,
     original: ComplianceReport,
     rules: list[ComplianceRule],
 ) -> tuple[ComplianceReport, list[str]]:
 
-    _validate_rules(
-        rules,
-        "compliance",
-    )
+    analysis = projection.analysis
+
+    _validate_rules(rules, "compliance")
 
     _validate_report(
         original,
@@ -136,27 +167,45 @@ def _recompute_compliance(
         for finding in original.findings
     }
 
+    rule_by_id = {
+        rule.id: rule
+        for rule in rules
+    }
+
     evaluated = evaluate(
         analysis,
         rules,
     )
 
     reviewed: list[ReviewedFinding] = []
-
     changed: list[str] = []
 
     for finding in evaluated:
         old = previous[finding.rule_id]
+        rule = rule_by_id[finding.rule_id]
+
+        affected = _affected_by_verification(
+            rule,
+            original_analysis,
+            projection,
+        )
+
+        data = finding.model_dump(mode="python")
+
+        if affected and not (
+            rule.check == "clause_present"
+            and finding.status == "compliant"
+            and finding.evidence
+        ):
+            data.update(
+                status="needs_review",
+                detail=WITHHELD_DETAIL,
+                evidence=[],
+            )
 
         unchanged = (
-            _base_data(
-                old,
-                {
-                    "explanation",
-                    "suggested_action",
-                },
-            )
-            == finding.model_dump(mode="python")
+            not affected
+            and _base_data(old) == data
         )
 
         if not unchanged:
@@ -170,7 +219,7 @@ def _recompute_compliance(
             else None
         )
 
-        if finding.status in {
+        if data["status"] in {
             "not_found",
             "needs_review",
         }:
@@ -178,7 +227,7 @@ def _recompute_compliance(
 
         reviewed.append(
             ReviewedFinding(
-                **finding.model_dump(),
+                **data,
                 explanation=(
                     old.explanation
                     if unchanged
@@ -188,17 +237,15 @@ def _recompute_compliance(
             )
         )
 
-    counts = dict(
-        Counter(
-            finding.status
-            for finding in reviewed
-        )
-    )
-
     report = ComplianceReport(
         document_id=analysis.document_id,
         findings=reviewed,
-        status_counts=counts,
+        status_counts=dict(
+            Counter(
+                finding.status
+                for finding in reviewed
+            )
+        ),
         rules_evaluated=len(rules),
     )
 
@@ -206,15 +253,15 @@ def _recompute_compliance(
 
 
 def _recompute_risk(
-    analysis: ContractAnalysis,
+    original_analysis: ContractAnalysis,
+    projection: VerifiedProjection,
     original: RiskReport,
     rules: list[RiskRule],
 ) -> tuple[RiskReport, list[str]]:
 
-    _validate_rules(
-        rules,
-        "risk",
-    )
+    analysis = projection.analysis
+
+    _validate_rules(rules, "risk")
 
     _validate_report(
         original,
@@ -228,27 +275,46 @@ def _recompute_risk(
         for finding in original.findings
     }
 
+    rule_by_id = {
+        rule.id: rule
+        for rule in rules
+    }
+
     evaluated = evaluate_risks(
         analysis,
         rules,
     )
 
     reviewed: list[ReviewedRisk] = []
-
     changed: list[str] = []
 
     for finding in evaluated:
         old = previous[finding.rule_id]
+        rule = rule_by_id[finding.rule_id]
+
+        affected = _affected_by_verification(
+            rule,
+            original_analysis,
+            projection,
+        )
+
+        data = finding.model_dump(mode="python")
+
+        if affected and not (
+            rule.check == "clause_present"
+            and finding.outcome == "not_triggered"
+            and finding.evidence
+        ):
+            data.update(
+                outcome="needs_review",
+                points=0,
+                detail=WITHHELD_DETAIL,
+                evidence=[],
+            )
 
         unchanged = (
-            _base_data(
-                old,
-                {
-                    "explanation",
-                    "suggested_action",
-                },
-            )
-            == finding.model_dump(mode="python")
+            not affected
+            and _base_data(old) == data
         )
 
         if not unchanged:
@@ -262,7 +328,7 @@ def _recompute_risk(
             else None
         )
 
-        if finding.outcome in {
+        if data["outcome"] in {
             "unassessed",
             "needs_review",
         }:
@@ -270,7 +336,7 @@ def _recompute_risk(
 
         reviewed.append(
             ReviewedRisk(
-                **finding.model_dump(),
+                **data,
                 explanation=(
                     old.explanation
                     if unchanged
@@ -286,19 +352,11 @@ def _recompute_risk(
         document_id=analysis.document_id,
         findings=reviewed,
         score=score,
-
-        # Preserve original candidate positions.
-        # Candidates remain unverified suggestions.
-        # Release filtering is handled separately.
         candidates=[
             candidate.model_copy(deep=True)
             for candidate in original.candidates
         ],
-
-        candidates_dropped=(
-            original.candidates_dropped
-        ),
-
+        candidates_dropped=original.candidates_dropped,
         rules_evaluated=len(rules),
     )
 
@@ -314,20 +372,16 @@ def recompute_verified_reports(
     compliance_rules: list[ComplianceRule] | None = None,
     risk_rules: list[RiskRule] | None = None,
 ) -> VerifiedEvaluation:
-    """Recompute reports using explicitly verified contract items.
+    """Recompute reports without trusting excluded evidence.
 
-    Never reload rule configurations here. The caller must supply
-    the same governed rules used in the original workflow.
-
-    Original analysis and reports are never mutated.
+    Original governed rules must be supplied by the
+    caller. Original reports are not mutated.
     """
 
     projection = project_verified_analysis(
         analysis,
         verification,
     )
-
-    verified_analysis = projection.analysis
 
     compliance_result = None
     risk_result = None
@@ -342,15 +396,14 @@ def recompute_verified_reports(
 
         compliance_result, compliance_changes = (
             _recompute_compliance(
-                verified_analysis,
+                analysis,
+                projection,
                 compliance,
                 compliance_rules,
             )
         )
 
-        changed.extend(
-            compliance_changes
-        )
+        changed.extend(compliance_changes)
 
     if risk is not None:
         if risk_rules is None:
@@ -358,17 +411,14 @@ def recompute_verified_reports(
                 "Original risk rules are required"
             )
 
-        risk_result, risk_changes = (
-            _recompute_risk(
-                verified_analysis,
-                risk,
-                risk_rules,
-            )
+        risk_result, risk_changes = _recompute_risk(
+            analysis,
+            projection,
+            risk,
+            risk_rules,
         )
 
-        changed.extend(
-            risk_changes
-        )
+        changed.extend(risk_changes)
 
     return VerifiedEvaluation(
         projection=projection,
