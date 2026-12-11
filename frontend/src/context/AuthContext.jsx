@@ -1,54 +1,184 @@
-import { createContext, useContext, useEffect, useState } from "react";
-import { fetchCurrentUser, loginUser, logoutUser, registerUser } from "../api/auth";
-import { getToken, setToken } from "../api/client";
+
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  fetchCurrentUser,
+  loginUser,
+  logoutUser,
+  registerUser,
+} from "../api/auth";
+
+import {
+  getToken,
+  setToken,
+} from "../api/client";
 
 const AuthContext = createContext(null);
+
+const VALID_ROLES = new Set([
+  "admin",
+  "user",
+]);
+
+function validateUser(user) {
+  if (
+    !user ||
+    !VALID_ROLES.has(user.role) ||
+    user.is_active === false
+  ) {
+    throw new Error(
+      "Your account is not authorized. Please contact an administrator."
+    );
+  }
+
+  return user;
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const generation = useRef(0);
+
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      setLoading(false);
-      return;
+    let active = true;
+    const currentGeneration = generation.current;
+
+    async function restoreSession() {
+      try {
+        if (!getToken()) {
+          return;
+        }
+
+        const profile = validateUser(
+          await fetchCurrentUser()
+        );
+
+        if (
+          active &&
+          generation.current === currentGeneration
+        ) {
+          setUser(profile);
+        }
+      } catch {
+        if (
+          active &&
+          generation.current === currentGeneration
+        ) {
+          setToken(null);
+          setUser(null);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
     }
-    fetchCurrentUser()
-      .then(setUser)
-      .catch(() => setToken(null))
-      .finally(() => setLoading(false));
+
+    restoreSession();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  async function login(creds) {
-    const data = await loginUser(creds);
-    setUser(data.user);
-    return data.user;
+  async function authenticate(action, payload) {
+    const requestGeneration = ++generation.current;
+
+    try {
+      const data = await action(payload);
+
+      const profile = validateUser(data.user);
+
+      if (
+        requestGeneration !== generation.current
+      ) {
+        throw new Error(
+          "Authentication request was superseded."
+        );
+      }
+
+      setUser(profile);
+
+      return profile;
+    } catch (error) {
+      if (
+        requestGeneration === generation.current
+      ) {
+        setToken(null);
+        setUser(null);
+      }
+
+      throw error;
+    }
+  }
+
+  async function login(credentials) {
+    return authenticate(
+      loginUser,
+      credentials
+    );
   }
 
   async function register(payload) {
-    const data = await registerUser(payload);
-    setUser(data.user);
-    return data.user;
+    return authenticate(
+      registerUser,
+      payload
+    );
   }
 
   function logout() {
-    logoutUser();
-    setUser(null);
+    generation.current += 1;
+
+    try {
+      logoutUser();
+    } finally {
+      setToken(null);
+      setUser(null);
+      setLoading(false);
+    }
   }
 
-  const isReviewer = user?.role === "reviewer" || user?.role === "senior";
-  const isSenior = user?.role === "senior";
+  const isAdmin = user?.role === "admin";
+  const isUser = user?.role === "user";
 
   return (
-    <AuthContext.Provider value={{ user, loading, isReviewer, isSenior, login, register, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        isAdmin,
+        isUser,
+        isAuthenticated: Boolean(user),
+
+        // Temporary compatibility for existing pages.
+        isReviewer: isAdmin,
+        isSenior: isAdmin,
+
+        login,
+        register,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
 }
 
 export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
-  return ctx;
+  const context = useContext(AuthContext);
+
+  if (!context) {
+    throw new Error(
+      "useAuth must be used inside AuthProvider"
+    );
+  }
+
+  return context;
 }

@@ -53,6 +53,7 @@ SESSION_ID = Path(
 )
 async def ask_chat(
     body: ChatAskRequest,
+    response: Response,
     actor: Actor = Depends(require_role(USER, ADMIN)),
     orchestrator: Orchestrator = Depends(
         get_orchestrator
@@ -61,7 +62,41 @@ async def ask_chat(
         get_document_service
     ),
 ):
-    """Submit a document question or general legal question."""
+    """Submit an authorized legal or document question."""
+
+    response.headers["Cache-Control"] = "no-store"
+
+    question = body.question.strip()
+
+    if not question:
+        raise HTTPException(
+            status_code=422,
+            detail="Question must not be empty",
+        )
+
+    # Authorize an existing conversation before
+    # creating any background orchestration job.
+    if body.session_id is not None:
+        try:
+            session = await _chat_service.require_session(
+                body.session_id,
+                actor,
+            )
+
+        except ChatAccessError as exc:
+            raise HTTPException(
+                status_code=exc.status,
+                detail=exc.message,
+            ) from None
+
+        if session.get("document_id") != body.document_id:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Conversation document cannot be changed. "
+                    "Start a new conversation."
+                ),
+            )
 
     mode: ChatMode = (
         "document_qa"
@@ -87,7 +122,7 @@ async def ask_chat(
         withheld = record.withheld_count
 
     request = WorkflowRequest(
-        question=body.question,
+        question=question,
         document_id=body.document_id,
         mode=mode,
     )
@@ -118,7 +153,7 @@ async def ask_chat(
             document_id=body.document_id,
             mode=mode,
             job_id=submission.job_id,
-            question=body.question,
+            question=question,
         )
 
     except ChatAccessError as exc:
@@ -140,6 +175,7 @@ async def ask_chat(
     response_model=list[ChatSessionSummary],
 )
 async def list_chat_sessions(
+    response: Response,
     limit: int = Query(
         50,
         ge=1,
@@ -147,7 +183,9 @@ async def list_chat_sessions(
     ),
     actor: Actor = Depends(require_role(USER, ADMIN)),
 ):
-    """List the authenticated user's chat sessions."""
+    """List private sessions for the authenticated owner."""
+
+    response.headers["Cache-Control"] = "no-store"
 
     return await _chat_service.list_sessions(
         actor,
@@ -160,13 +198,16 @@ async def list_chat_sessions(
     response_model=ChatSessionDetail,
 )
 async def get_chat_session(
+    response: Response,
     session_id: str = SESSION_ID,
     actor: Actor = Depends(require_role(USER, ADMIN)),
     orchestrator: Orchestrator = Depends(
         get_orchestrator
     ),
 ):
-    """Retrieve an authorized chat session."""
+    """Retrieve an authorized session and released results."""
+
+    response.headers["Cache-Control"] = "no-store"
 
     try:
         return await _chat_service.get_session(
@@ -191,7 +232,7 @@ async def delete_chat_session(
     session_id: str = SESSION_ID,
     actor: Actor = Depends(require_role(USER, ADMIN)),
 ):
-    """Delete an authorized chat session."""
+    """Delete a conversation owned by the authenticated actor."""
 
     try:
         await _chat_service.delete_session(
@@ -205,4 +246,7 @@ async def delete_chat_session(
             detail=exc.message,
         ) from None
 
-    return Response(status_code=204)
+    return Response(
+        status_code=204,
+        headers={"Cache-Control": "no-store"},
+    )

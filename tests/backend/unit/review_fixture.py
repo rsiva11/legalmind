@@ -103,5 +103,10 @@ def review_for(job: Job, status="pending", **kw) -> Review:
         reasons=list(job.result.review_reasons), created_at=T0,
         events=[ReviewEvent(at=T0, actor="system", action="opened")],
     )
+    if status != "pending":
+        base.update(
+            reviewer_id="rev-1",
+            decided_at=T0,
+        )
     base.update(kw)
     return Review(**base)

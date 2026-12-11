@@ -1,19 +1,40 @@
+
 services:
   jaeger:
-    image: jaegertracing/all-in-one:latest
+    image: jaegertracing/all-in-one:1.76.0
     container_name: legalmind-jaeger
+    restart: unless-stopped
+
     environment:
-      - COLLECTOR_OTLP_ENABLED=true
+      COLLECTOR_OTLP_ENABLED: "true"
+      SPAN_STORAGE_TYPE: badger
+      BADGER_EPHEMERAL: "false"
+      BADGER_DIRECTORY_VALUE: /badger/data
+      BADGER_DIRECTORY_KEY: /badger/key
+      BADGER_SPAN_STORE_TTL: 72h
+
     ports:
-      - "16686:16686" # Jaeger UI
-      - "4318:4318"   # OTLP HTTP traces
+      - "127.0.0.1:16687:16686"
+      - "127.0.0.1:4318:4318"
+
+    volumes:
+      - jaeger-data:/badger
 
   prometheus:
     image: prom/prometheus:latest
     container_name: legalmind-prometheus
+    restart: unless-stopped
+
     volumes:
       - ./deployment/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
     ports:
-      - "9090:9090"   # Prometheus UI
+      - "127.0.0.1:9090:9090"
+
+volumes:
+  jaeger-data:
+  prometheus-data:

@@ -42,11 +42,17 @@ def test_a_held_result_contains_no_job_content():
         assert secret not in dumped
 
 
-def test_holding_can_be_turned_off():
+def test_mandatory_review_cannot_be_disabled():
     job = finished_job()
-    view = released_view(job, review_for(job), hold=False)
-    assert (view.status, view.notice, view.reviewed) == ("released", NOTICES["flagged"], False)
-    assert view.summary.overview == SENTINEL
+    view = released_view(
+        job, review_for(job), hold=False
+    )
+
+    assert view.status == "pending_review"
+    assert view.notice == NOTICES["pending_review"]
+    assert view.reviewed is False
+    assert view.summary is None
+    assert SENTINEL not in view.model_dump_json()
 
 
 def test_a_missing_review_record_is_held():
@@ -71,17 +77,28 @@ def test_rejected_result_shows_only_the_note():
 
 def test_modified_report_replaces_the_overview():
     job = finished_job()
-    view = released_view(job, review_for(job, "modified", replacement_text="Reviewer overview.", note="Edited."))
+    view = released_view(job, review_for(job, "modified", replacement_text="Reviewer-approved contract overview.", note="Edited."))
     assert (view.status, view.reviewed, view.reviewer_note) == ("released", True, "Edited.")
-    assert (view.summary.overview, view.summary.overview_source) == ("Reviewer overview.", "reviewer")
-    assert "Reviewer overview." in view.summary.markdown and SENTINEL not in view.summary.markdown
+    assert (view.summary.overview, view.summary.overview_source) == ("Reviewer-approved contract overview.", "reviewer")
+    assert "Reviewer-approved contract overview." in view.summary.markdown and SENTINEL not in view.summary.markdown
     assert view.summary.disclaimer == "d"
 
 
-def test_modifications_are_ignored_for_model_written_answers():
+def test_unsupported_modifications_remain_held():
     job = finished_job(workflow="legal_question")
-    view = released_view(job, review_for(job, "modified", replacement_text="Reviewer text."))
-    assert (view.status, view.legal_answer.answer) == ("released", SENTINEL)
+
+    view = released_view(
+        job,
+        review_for(
+            job,
+            "modified",
+            replacement_text="Reviewer-written legal answer.",
+        ),
+    )
+
+    assert view.status == "pending_review"
+    assert view.legal_answer is None
+    assert SENTINEL not in view.model_dump_json()
 
 
 def test_internal_rejection_reasons_are_not_shown():

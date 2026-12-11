@@ -1,4 +1,3 @@
-
 """Administrator-only human-review lifecycle endpoints."""
 
 from fastapi import (
@@ -98,6 +97,8 @@ def _build_brief(
     job: Job | None,
     doc_name: str | None,
 ) -> ReviewBrief:
+    """Build a readable brief from the stored analysis."""
+
     state = job.result if job else None
 
     if state is None:
@@ -110,6 +111,24 @@ def _build_brief(
         or state.legal_answer
     )
 
+    # SummaryLine objects contain text and evidence.
+    # ReviewBrief requires plain strings.
+    # Full evidence remains available in ReviewDetail.job.
+    key_facts: list[str] = []
+
+    if state.summary is not None:
+        for fact in state.summary.key_facts[:6]:
+            text = (
+                fact
+                if isinstance(fact, str)
+                else fact.text
+            )
+
+            text = text.strip()
+
+            if text:
+                key_facts.append(text)
+
     return ReviewBrief(
         document_name=doc_name,
         overview=(
@@ -117,11 +136,7 @@ def _build_brief(
             if state.summary
             else None
         ),
-        key_facts=(
-            list(state.summary.key_facts[:6])
-            if state.summary
-            else []
-        ),
+        key_facts=key_facts,
         risk_level=(
             state.risk.score.level
             if state.risk
@@ -155,6 +170,7 @@ def _build_brief(
     response_model=list[Review],
 )
 async def queue(
+    response: Response,
     limit: int = Query(50, ge=1, le=200),
     actor: Actor = Depends(require_role(ADMIN)),
     reviews: ReviewService = Depends(
@@ -162,6 +178,8 @@ async def queue(
     ),
 ):
     """List pending reviews by priority and age."""
+
+    response.headers["Cache-Control"] = "no-store"
 
     return await reviews.queue(limit)
 
@@ -171,6 +189,7 @@ async def queue(
     response_model=list[Review],
 )
 async def list_overdue_reviews(
+    response: Response,
     limit: int = Query(50, ge=1, le=200),
     actor: Actor = Depends(require_role(ADMIN)),
     escalations: EscalationService = Depends(
@@ -178,6 +197,8 @@ async def list_overdue_reviews(
     ),
 ):
     """List pending reviews past their SLA deadline."""
+
+    response.headers["Cache-Control"] = "no-store"
 
     return await escalations.list_overdue(limit)
 
@@ -187,12 +208,15 @@ async def list_overdue_reviews(
     response_model=list[Review],
 )
 async def escalate_overdue_reviews(
+    response: Response,
     actor: Actor = Depends(require_role(ADMIN)),
     escalations: EscalationService = Depends(
         get_escalation_service
     ),
 ):
     """Escalate overdue reviews."""
+
+    response.headers["Cache-Control"] = "no-store"
 
     return await escalations.escalate_overdue(
         actor.actor_id
@@ -263,16 +287,94 @@ async def detail(
 )
 async def decide(
     body: Decision,
+    response: Response,
     review_id: str = REVIEW_ID,
     actor: Actor = Depends(require_role(ADMIN)),
     approvals: ApprovalService = Depends(
         get_approval_service
+    ),
+    reviews: ReviewService = Depends(
+        get_review_service
+    ),
+    orchestrator: Orchestrator = Depends(
+        get_orchestrator
     ),
     audit: AuditService | None = Depends(
         get_audit_service
     ),
 ):
     """Approve, reject or modify a flagged result."""
+
+    review = await reviews.get(review_id)
+
+    if review is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Review not found",
+        )
+
+    job = await orchestrator.get_job(review.job_id)
+
+    if (
+        job is None
+        or job.result is None
+        or job.status != "completed"
+        or job.result.status != "completed"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Analysis is not available for review",
+        )
+
+    if (
+        review.review_id != job.job_id
+        or review.job_id != job.job_id
+        or review.workflow != job.workflow
+        or review.document_id != job.document_id
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Review identity mismatch",
+        )
+
+    owner_id = job.initiator_id
+    result_owner_id = job.result.initiator_id
+
+    if (
+        owner_id
+        and result_owner_id
+        and owner_id != result_owner_id
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Analysis ownership mismatch",
+        )
+
+    owner_id = owner_id or result_owner_id
+
+    if not owner_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Analysis ownership cannot be verified",
+        )
+
+    if (
+        actor.actor_id == owner_id
+        and body.decision in ("approve", "modify")
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Administrators cannot approve or modify "
+                "their own analysis"
+            ),
+        )
+
+    if not job.result.needs_human_review:
+        raise HTTPException(
+            status_code=409,
+            detail="Analysis does not require human review",
+        )
 
     try:
         result = await approvals.decide(
@@ -299,6 +401,8 @@ async def decide(
             },
         )
 
+    response.headers["Cache-Control"] = "no-store"
+
     return result
 
 
@@ -307,6 +411,7 @@ async def decide(
     response_model=Review,
 )
 async def escalate_review(
+    response: Response,
     body: EscalateRequest = EscalateRequest(),
     review_id: str = REVIEW_ID,
     actor: Actor = Depends(require_role(ADMIN)),
@@ -317,7 +422,7 @@ async def escalate_review(
     """Escalate a pending review."""
 
     try:
-        return await escalations.escalate(
+        result = await escalations.escalate(
             review_id,
             actor.actor_id,
             code=body.code,
@@ -328,3 +433,7 @@ async def escalate_review(
             status_code=_HTTP.get(exc.code, 422),
             detail=exc.message,
         ) from None
+
+    response.headers["Cache-Control"] = "no-store"
+
+    return result

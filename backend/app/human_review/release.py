@@ -142,43 +142,132 @@ def _build_orchestration(state) -> OrchestrationSummary:
     )
 
 
-def released_view(job: Job, review: Review | None, *, hold: bool | None = None) -> ReleasedResult:
-    """What a user may see, as a pure function. Anything unclear is held back."""
-    hold = get_settings().review_hold_flagged if hold is None else hold
-    base = {"job_id": job.job_id, "workflow": job.workflow}
+def released_view(
+    job: Job,
+    review: Review | None,
+    *,
+    hold: bool | None = None,
+) -> ReleasedResult:
+    """Release completed results only after required human approval.
+
+    The hold argument remains for backward compatibility.
+    It cannot bypass mandatory review.
+    """
+
+    base = {
+        "job_id": job.job_id,
+        "workflow": job.workflow,
+    }
 
     if job.status in ("queued", "running"):
-        return ReleasedResult(status="running", notice=NOTICES["running"], **base)
-    state = job.result
-    if job.status != "completed" or state is None or state.status != "completed":
-        return ReleasedResult(status="failed", notice=NOTICES["failed"], **base)
-
-    content = {
-        "legal_answer": _public(state.legal_answer),
-        "document_answer": _public(state.document_answer),
-        "summary": state.summary,
-        "recommendations": list(state.recommendations),
-        "warnings": list(state.warnings),
-        "orchestration": _build_orchestration(state),
-    }
-    if not state.needs_human_review:
-        return ReleasedResult(status="released", **base, **content)
-
-    decided = review.status if review is not None else "pending"  # a missing record counts as pending
-    if decided == "pending":
-        if hold:
-            return ReleasedResult(status="pending_review", notice=NOTICES["pending_review"], **base)
-        return ReleasedResult(status="released", notice=NOTICES["flagged"], **base, **content)
-    if decided == "rejected":
         return ReleasedResult(
-            status="rejected", notice=NOTICES["rejected"], reviewed=True, reviewer_note=review.note, **base
+            status="running",
+            notice=NOTICES["running"],
+            **base,
         )
+
+    state = job.result
+
     if (
-        decided == "modified"
-        and job.workflow == "full_analysis"
-        and review.replacement_text
-        and state.summary is not None
+        job.status != "completed"
+        or state is None
+        or state.status != "completed"
     ):
-        edited = state.summary.model_copy(update={"overview": review.replacement_text, "overview_source": "reviewer"})
-        content["summary"] = edited.model_copy(update={"markdown": render_markdown(edited)})
-    return ReleasedResult(status="released", reviewed=True, reviewer_note=review.note, **base, **content)
+        return ReleasedResult(
+            status="failed",
+            notice=NOTICES["failed"],
+            **base,
+        )
+
+    if review is not None:
+        if (
+            review.review_id != job.job_id
+            or review.job_id != job.job_id
+            or review.workflow != job.workflow
+            or review.document_id != job.document_id
+        ):
+            review = None
+
+    requires_review = (
+        state.needs_human_review
+        or review is not None
+    )
+
+    if requires_review:
+        if review is None or review.status == "pending":
+            return ReleasedResult(
+                status="pending_review",
+                notice=NOTICES["pending_review"],
+                **base,
+            )
+
+        if review.status == "rejected":
+            return ReleasedResult(
+                status="rejected",
+                notice=NOTICES["rejected"],
+                reviewed=True,
+                reviewer_note=review.note,
+                **base,
+            )
+
+        if (
+            review.status not in ("approved", "modified")
+            or not review.reviewer_id
+            or review.decided_at is None
+        ):
+            return ReleasedResult(
+                status="pending_review",
+                notice=NOTICES["pending_review"],
+                **base,
+            )
+
+        if review.status == "modified":
+            if (
+                job.workflow != "full_analysis"
+                or state.summary is None
+                or not review.replacement_text
+                or len(review.replacement_text.strip()) < 20
+            ):
+                return ReleasedResult(
+                    status="pending_review",
+                    notice=NOTICES["pending_review"],
+                    **base,
+                )
+
+    summary = state.summary
+
+    if (
+        requires_review
+        and review is not None
+        and review.status == "modified"
+    ):
+        edited = summary.model_copy(
+            update={
+                "overview": review.replacement_text,
+                "overview_source": "reviewer",
+            }
+        )
+
+        summary = edited.model_copy(
+            update={
+                "markdown": render_markdown(edited),
+            }
+        )
+
+    return ReleasedResult(
+        status="released",
+        reviewed=requires_review,
+        reviewer_note=(
+            review.note
+            if requires_review and review is not None
+            else None
+        ),
+        legal_answer=_public(state.legal_answer),
+        document_answer=_public(state.document_answer),
+        summary=summary,
+        recommendations=list(state.recommendations),
+        warnings=list(state.warnings),
+        orchestration=_build_orchestration(state),
+        **base,
+    )
+

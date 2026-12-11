@@ -1,7 +1,19 @@
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+
+import {
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  NavLink,
+  Outlet,
+  useLocation,
+} from "react-router-dom";
+
 import {
   Activity,
+  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -20,202 +32,565 @@ import {
   Users,
   X,
 } from "lucide-react";
+
 import { getLastTraceId } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 
-const PAGE_TITLES = {
-  "/": "Dashboard",
-  "/upload": "Upload Contract",
-  "/documents": "Documents & Analysis",
-  "/chat": "Legal Assistant Chat",
-  "/review": "Human Review",
-  "/governance": "Security & Governance",
-  "/costs": "Cost Analysis",
-  "/observability": "Observability & Traces",
-  "/audit": "Audit History",
-  "/users": "User Management",
-};
+const WORKSPACE = [
+  {
+    to: "/",
+    label: "Dashboard",
+    icon: LayoutDashboard,
+  },
+  {
+    to: "/upload",
+    label: "Upload contract",
+    icon: Upload,
+  },
+  {
+    to: "/documents",
+    label: "Documents & analysis",
+    icon: FileText,
+  },
+  {
+    to: "/chat",
+    label: "Legal assistant",
+    icon: MessageSquare,
+  },
+];
 
-function NavItem({ to, icon: Icon, label, collapsed, onNavigate }) {
+const ADMINISTRATION = [
+  {
+    to: "/review",
+    label: "Human review",
+    icon: ShieldCheck,
+  },
+  {
+    to: "/governance",
+    label: "Security & governance",
+    icon: Lock,
+  },
+  {
+    to: "/observability",
+    label: "Observability",
+    icon: Activity,
+  },
+  {
+    to: "/costs",
+    label: "Cost analytics",
+    icon: DollarSign,
+  },
+  {
+    to: "/audit",
+    label: "Audit history",
+    icon: History,
+  },
+  {
+    to: "/users",
+    label: "User management",
+    icon: Users,
+  },
+];
+
+const PAGE_TITLES = Object.fromEntries(
+  [...WORKSPACE, ...ADMINISTRATION].map(
+    ({ to, label }) => [to, label]
+  )
+);
+
+function NavigationGroup({
+  title,
+  items,
+  collapsed,
+  onNavigate,
+}) {
   return (
-    <NavLink
-      to={to}
-      end={to === "/"}
-      onClick={onNavigate}
-      title={collapsed ? label : undefined}
-      className={({ isActive }) =>
-        `flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150 ${
-          isActive
-            ? "bg-gradient-to-r from-[#365CF5] to-[#6558F5] text-white shadow-sm shadow-indigo-500/25"
-            : "text-[#667085] hover:bg-[#F4F1FF]/70 hover:text-[#172033]"
-        } ${collapsed ? "justify-center" : ""}`
-      }
-    >
-      <Icon className="w-4 h-4 shrink-0" />
-      {!collapsed && <span className="truncate">{label}</span>}
-    </NavLink>
+    <section className="space-y-1">
+      <div
+        className={
+          collapsed
+            ? "mx-3 my-3 border-t border-white/10"
+            : "px-3 pb-2 pt-4 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400"
+        }
+      >
+        {!collapsed && title}
+      </div>
+
+      {items.map(
+        ({ to, label, icon: Icon }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={to === "/"}
+            onClick={onNavigate}
+            title={collapsed ? label : undefined}
+            aria-label={label}
+            className={({ isActive }) =>
+              [
+                "group relative flex min-h-11 items-center",
+                "gap-3 rounded-xl px-3 py-3 text-[13px]",
+                "font-medium transition-all duration-200",
+                collapsed
+                  ? "justify-center"
+                  : "",
+                isActive
+                  ? "bg-[#ff7300] font-bold text-black shadow-lg shadow-orange-500/15"
+                  : "text-zinc-300 hover:bg-white/10 hover:text-white",
+              ].join(" ")
+            }
+          >
+            <Icon className="h-[18px] w-[18px] shrink-0" />
+
+            {!collapsed && (
+              <>
+                <span className="min-w-0 flex-1 truncate">
+                  {label}
+                </span>
+
+                <ChevronRight className="h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
+              </>
+            )}
+          </NavLink>
+        )
+      )}
+    </section>
   );
 }
 
 export default function Layout() {
-  const { user, isReviewer, isSenior, logout } = useAuth();
+  const {
+    user,
+    isAdmin,
+    logout,
+  } = useAuth();
+
   const location = useLocation();
+
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [traceId, setTraceId] = useState(getLastTraceId);
-  const [copied, setCopied] = useState(false);
+
+  const [traceId, setTraceId] = useState(
+    getLastTraceId
+  );
+
+  const [copyStatus, setCopyStatus] = useState("");
+
+  const copyTimer = useRef(null);
+  const menuButton = useRef(null);
+  const closeButton = useRef(null);
+  const sidebar = useRef(null);
+
+  const title =
+    PAGE_TITLES[location.pathname] ||
+    "Workspace";
+
+  const initials = (
+    user?.full_name ||
+    user?.email ||
+    "User"
+  )
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("");
 
   useEffect(() => {
-    const onTrace = (e) => setTraceId(e.detail || getLastTraceId());
-    window.addEventListener("legalmind:trace", onTrace);
-    return () => window.removeEventListener("legalmind:trace", onTrace);
+    function onTrace(event) {
+      setTraceId(
+        event.detail || getLastTraceId()
+      );
+    }
+
+    window.addEventListener(
+      "legalmind:trace",
+      onTrace
+    );
+
+    return () => {
+      window.removeEventListener(
+        "legalmind:trace",
+        onTrace
+      );
+
+      clearTimeout(copyTimer.current);
+    };
   }, []);
 
-  function copyTrace() {
-    if (!traceId) return;
-    navigator.clipboard.writeText(traceId);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
+  useEffect(() => {
+    if (!mobileOpen) {
+      return;
+    }
+
+    closeButton.current?.focus();
+
+    function onKeyDown(event) {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+        menuButton.current?.focus();
+      }
+
+      if (event.key === "Tab") {
+        const focusable = Array.from(
+          sidebar.current?.querySelectorAll(
+            'a[href], button:not([disabled])'
+          ) || []
+        ).filter(
+          (element) => element.getClientRects().length > 0
+        );
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (
+          event.shiftKey &&
+          document.activeElement === first
+        ) {
+          event.preventDefault();
+          last?.focus();
+        } else if (
+          !event.shiftKey &&
+          document.activeElement === last
+        ) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+    }
+
+    const previousOverflow =
+      document.body.style.overflow;
+
+    document.body.style.overflow = "hidden";
+
+    window.addEventListener(
+      "keydown",
+      onKeyDown
+    );
+
+    return () => {
+      document.body.style.overflow =
+        previousOverflow;
+
+      window.removeEventListener(
+        "keydown",
+        onKeyDown
+      );
+    };
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    const media = window.matchMedia(
+      "(min-width: 1024px)"
+    );
+
+    function onResize(event) {
+      if (event.matches) {
+        setMobileOpen(false);
+      }
+    }
+
+    media.addEventListener("change", onResize);
+
+    return () => {
+      media.removeEventListener(
+        "change",
+        onResize
+      );
+    };
+  }, []);
+
+  function closeNavigation() {
+    setMobileOpen(false);
   }
 
-  const pageTitle = PAGE_TITLES[location.pathname] || "Workspace";
+  async function copyTrace() {
+    if (!traceId) return;
+
+    clearTimeout(copyTimer.current);
+
+    try {
+      await navigator.clipboard.writeText(
+        traceId
+      );
+
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Copy failed");
+    }
+
+    copyTimer.current = setTimeout(
+      () => setCopyStatus(""),
+      2000
+    );
+  }
 
   return (
-    <div className="min-h-screen flex bg-[#F5F7FC]">
+    <div className="min-h-screen bg-[#f8fafc] lg:flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] lm-btn-primary"
+      >
+        Skip to content
+      </a>
+
       {mobileOpen && (
-        <div
-          className="fixed inset-0 bg-slate-900/40 z-30 lg:hidden"
-          onClick={() => setMobileOpen(false)}
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={closeNavigation}
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
         />
       )}
 
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-40 h-screen bg-white border-r border-slate-200/80 flex flex-col transition-all duration-200 ${
-          collapsed ? "w-[74px]" : "w-64"
-        } ${mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}
+        ref={sidebar}
+        id="main-navigation"
+        className={[
+          "fixed inset-y-0 left-0 z-50",
+          "flex w-[272px] flex-col bg-[#09090b]",
+          "text-white shadow-2xl",
+          "transition-[width,transform,visibility] duration-300",
+          "lg:sticky lg:top-0 lg:h-screen",
+          "lg:visible lg:translate-x-0",
+          collapsed
+            ? "lg:w-[84px]"
+            : "lg:w-[272px]",
+          mobileOpen
+            ? "visible translate-x-0"
+            : "invisible -translate-x-full",
+        ].join(" ")}
       >
-        <div className="h-16 px-4 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#101B35] to-[#365CF5] flex items-center justify-center shrink-0 shadow-sm">
-              <Scale className="w-4 h-4 text-[#27C5E8]" />
+        <div className="flex h-[84px] shrink-0 items-center gap-3 border-b border-white/10 px-4">
+          <NavLink
+            to="/"
+            onClick={closeNavigation}
+            className="flex min-w-0 flex-1 items-center gap-3"
+            aria-label="LegalMind dashboard"
+          >
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#ff7300] text-black shadow-lg shadow-orange-500/20">
+              <Scale className="h-6 w-6" />
             </div>
-            {!collapsed && (
-              <div className="min-w-0">
-                <div className="font-display font-extrabold text-sm text-[#101B35] truncate">LegalMind</div>
-                <div className="text-[10px] text-[#98A2B3] truncate">AI Legal Intelligence</div>
+
+            <div
+              className={
+                collapsed
+                  ? "min-w-0 lg:hidden"
+                  : "min-w-0"
+              }
+            >
+              <div className="text-xl font-black tracking-tight">
+                Legal<span className="text-[#ff7300]">Mind</span>
               </div>
-            )}
-          </div>
+
+              <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-widest text-zinc-400">
+                Legal intelligence
+              </div>
+            </div>
+          </NavLink>
+
           <button
+            ref={closeButton}
             type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label="Toggle sidebar"
-            className="hidden lg:grid place-items-center w-7 h-7 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            onClick={closeNavigation}
+            aria-label="Close menu"
+            className="rounded-lg p-2 text-zinc-400 hover:bg-white/10 lg:hidden"
           >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileOpen(false)}
-            aria-label="Close navigation"
-            className="lg:hidden p-1 text-slate-500"
-          >
-            <X className="w-5 h-5" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {!collapsed && (
-            <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#98A2B3]">
-              Workspace
-            </div>
-          )}
-          <NavItem to="/" icon={LayoutDashboard} label="Dashboard" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-          <NavItem to="/upload" icon={Upload} label="Upload Contract" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-          <NavItem to="/documents" icon={FileText} label="Documents & Analysis" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-          <NavItem to="/chat" icon={MessageSquare} label="Legal Chat" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-
-          {isReviewer && (
-            <>
-              {!collapsed && (
-                <div className="pt-4 pb-1 px-3 text-[10px] font-bold uppercase tracking-wider text-[#98A2B3]">
-                  Governance &amp; Ops
-                </div>
+        <nav
+          aria-label="Main navigation"
+          className="flex-1 space-y-3 overflow-y-auto px-3 pb-4"
+        >
+          <div className="hidden lg:flex justify-end pt-3">
+            <button
+              type="button"
+              onClick={() =>
+                setCollapsed((value) => !value)
+              }
+              aria-label={
+                collapsed
+                  ? "Expand sidebar"
+                  : "Collapse sidebar"
+              }
+              aria-expanded={!collapsed}
+              className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-zinc-400 transition-colors hover:border-orange-500 hover:text-orange-500"
+            >
+              {collapsed ? (
+                <ChevronRight className="h-4 w-4" />
+              ) : (
+                <ChevronLeft className="h-4 w-4" />
               )}
-              <NavItem to="/review" icon={ShieldCheck} label="Human Review" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-              <NavItem to="/governance" icon={Lock} label="Security & Governance" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-              <NavItem to="/costs" icon={DollarSign} label="Cost Analysis" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-              <NavItem to="/observability" icon={Activity} label="Observability" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-              <NavItem to="/audit" icon={History} label="Audit History" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
-            </>
-          )}
+            </button>
+          </div>
 
-          {isSenior && (
-            <NavItem to="/users" icon={Users} label="Users" collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
+          <NavigationGroup
+            title="Workspace"
+            items={WORKSPACE}
+            collapsed={collapsed && !mobileOpen}
+            onNavigate={closeNavigation}
+          />
+
+          {isAdmin && (
+            <NavigationGroup
+              title="Administration"
+              items={ADMINISTRATION}
+              collapsed={collapsed && !mobileOpen}
+              onNavigate={closeNavigation}
+            />
           )}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 space-y-2.5 bg-[#F5F7FC]/60">
-          {!collapsed && (
-            <div className="px-1">
-              <div className="text-xs font-semibold text-[#172033] truncate">{user?.full_name}</div>
-              <div className="text-[11px] text-[#667085] truncate">{user?.email}</div>
-              <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#F4F1FF] text-[#6558F5]">
-                {user?.role}
-              </span>
+        <div className="shrink-0 border-t border-white/10 p-3">
+          <div className="flex items-center gap-3 rounded-2xl bg-white/5 p-3">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-orange-400 to-[#ff7300] text-sm font-black text-black">
+              {initials}
             </div>
-          )}
+
+            <div
+              className={
+                collapsed
+                  ? "min-w-0 lg:hidden"
+                  : "min-w-0"
+              }
+            >
+              <div className="truncate text-sm font-semibold">
+                {user?.full_name || "LegalMind user"}
+              </div>
+
+              <div className="truncate text-[11px] text-zinc-400">
+                {isAdmin
+                  ? "Administrator"
+                  : "Standard user"}
+              </div>
+            </div>
+          </div>
+
           <button
+            type="button"
             onClick={logout}
             title="Sign out"
-            className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#172033] hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors`}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 py-3 text-xs font-semibold text-zinc-300 transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
           >
-            <LogOut className="w-3.5 h-3.5 shrink-0" />
-            {!collapsed && <span>Sign out</span>}
+            <LogOut className="h-4 w-4 shrink-0" />
+
+            <span
+              className={
+                collapsed ? "lg:hidden" : ""
+              }
+            >
+              Sign out
+            </span>
           </button>
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-20 h-16 bg-white/85 backdrop-blur border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-30 flex h-[76px] items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-xl sm:px-7">
+          <div className="flex min-w-0 items-center gap-3">
             <button
+              ref={menuButton}
               type="button"
               onClick={() => setMobileOpen(true)}
-              aria-label="Open menu"
-              className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-600"
+              aria-label="Open navigation"
+              aria-controls="main-navigation"
+              aria-expanded={mobileOpen}
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-700 lg:hidden"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="h-5 w-5" />
             </button>
+
             <div className="min-w-0">
-              <div className="text-[11px] text-[#98A2B3] hidden sm:block">LegalMind / Workspace</div>
-              <div className="font-display font-bold text-sm sm:text-base text-[#172033] truncate">
-                {pageTitle}
+              <div className="hidden text-[11px] font-medium text-slate-500 sm:block">
+                LegalMind / Workspace
               </div>
+
+              <h1 className="truncate text-base font-extrabold text-zinc-950 sm:text-lg">
+                {title}
+              </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {traceId && (
-              <button
-                onClick={copyTrace}
-                title="Copy latest Trace ID"
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#F4F1FF] hover:bg-indigo-100 text-[11px] font-mono text-[#6558F5] transition-colors"
-              >
-                <span className="w-2 h-2 rounded-full bg-[#18B89A]" />
-                <span className="hidden sm:inline">Trace:</span>
-                <span>{traceId.slice(0, 10)}…</span>
-                {copied ? <Check className="w-3 h-3 text-[#18B89A]" /> : <Copy className="w-3 h-3" />}
-              </button>
+          <div className="flex shrink-0 items-center gap-3">
+            {isAdmin && traceId && (
+              <div className="hidden items-center gap-1 xl:flex">
+                <button
+                  type="button"
+                  onClick={copyTrace}
+                  title={`Copy trace ID: ${traceId}`}
+                  className="flex items-center gap-2 rounded-xl border border-orange-100 bg-orange-50 px-3 py-2 text-xs font-medium text-orange-800 transition-colors hover:bg-orange-100"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+
+                  <span className="font-mono">
+                    {traceId.slice(0, 10)}…
+                  </span>
+
+                  {copyStatus === "Copied" ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+
+                  <span
+                    role="status"
+                    className="sr-only"
+                  >
+                    {copyStatus}
+                  </span>
+                </button>
+
+                <NavLink
+                  to="/observability"
+                  aria-label="Open observability"
+                  className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-orange-50 hover:text-orange-700"
+                >
+                  <ArrowUpRight className="h-4 w-4" />
+                </NavLink>
+              </div>
             )}
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#365CF5] to-[#6558F5] text-white text-xs font-bold grid place-items-center">
-              {(user?.full_name || "U").slice(0, 1).toUpperCase()}
+
+            <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 sm:inline-flex">
+              {isAdmin ? (
+                <ShieldCheck className="h-3.5 w-3.5 text-orange-600" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 text-slate-500" />
+              )}
+
+              {isAdmin ? "Admin" : "User"}
+            </span>
+
+            <div
+              title={user?.full_name || "Account"}
+              className="grid h-10 w-10 place-items-center rounded-xl bg-black text-xs font-bold text-white"
+            >
+              {initials}
             </div>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 overflow-y-auto">
-          <Outlet />
+        <main
+          id="main-content"
+          className="mx-auto min-w-0 max-w-[1600px] p-4 sm:p-6 xl:p-8"
+        >
+          <div
+            key={location.pathname}
+            className="animate-page-in"
+          >
+            <Outlet />
+          </div>
+
+          <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 py-5 text-[11px] text-slate-500">
+            <span>
+              © {new Date().getFullYear()} LegalMind
+            </span>
+
+            <span>
+              AI-assisted legal intelligence · Human oversight
+            </span>
+          </footer>
         </main>
       </div>
     </div>

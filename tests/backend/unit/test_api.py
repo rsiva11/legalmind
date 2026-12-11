@@ -185,47 +185,55 @@ def test_decision_errors_map_to_http_codes(monkeypatch):
 
 def test_modification_replaces_the_overview(monkeypatch):
     with make_api(monkeypatch, dev=True) as api:
-        job_id = api.client.post(
+        seeded = api.client.post(
             "/api/v1/dev/flagged-job",
             headers=REVIEWER,
-        ).json()["job_id"]
+        )
+
+        assert seeded.status_code in (200, 201, 202)
+        job_id = seeded.json()["job_id"]
 
         held = wait_result(api, job_id, headers=REVIEWER)
-
-        assert held.status_code == 200
         assert held.json()["status"] == "pending_review"
 
-        d = api.client.post(
+        decision = {
+            "decision": "modify",
+            "replacement_text": OVERVIEW,
+            "note": "Edited.",
+        }
+
+        denied = api.client.post(
             decision_url(job_id),
-            json={
-                "decision": "modify",
-                "replacement_text": OVERVIEW,
-                "note": "Edited.",
-            },
+            json=decision,
             headers=REVIEWER,
         )
 
-        assert (d.status_code, d.json()["status"]) == (
-            200,
-            "modified",
+        assert denied.status_code == 403
+
+        # Assign the synthetic job to a separate test user.
+        # Production ownership is never modified by this test.
+        job = api.jobs.docs[job_id]
+        job["initiator_id"] = "dev-user"
+        job["result"]["initiator_id"] = "dev-user"
+
+        approved = api.client.post(
+            decision_url(job_id),
+            json=decision,
+            headers=REVIEWER,
         )
 
-        response = wait_result(api, job_id, headers=REVIEWER)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["status"] == "modified"
+
+        response = wait_result(api, job_id, headers=USER)
 
         assert response.status_code == 200
-
         body = response.json()
 
-        assert (body["status"], body["reviewed"]) == (
-            "released",
-            True,
-        )
-
-        assert (
-            body["summary"]["overview"],
-            body["summary"]["overview_source"],
-        ) == (OVERVIEW, "reviewer")
-
+        assert body["status"] == "released"
+        assert body["reviewed"] is True
+        assert body["summary"]["overview"] == OVERVIEW
+        assert body["summary"]["overview_source"] == "reviewer"
         assert OVERVIEW in body["summary"]["markdown"]
         assert "SYNTHETIC TEST OVERVIEW" not in body["summary"]["markdown"]
 

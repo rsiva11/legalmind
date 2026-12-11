@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     otel_otlp_endpoint: str | None = None
     otel_prometheus_enabled: bool = True
 
+    jaeger_query_url: str = "http://127.0.0.1:16687"
+    jaeger_query_timeout_seconds: float = 5.0
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -9,6 +9,7 @@ from fastapi import (
     HTTPException,
     Path,
     Query,
+    Response,
 )
 
 from app.config import get_settings
@@ -19,6 +20,11 @@ from app.llm.model_config import calculate_cost_usd
 from app.observability.alerts import (
     Alert,
     evaluate_alerts,
+)
+from app.observability.jaeger_client import (
+    JaegerTraceClient,
+    JaegerUnavailableError,
+    SAFE_ATTRIBUTES,
 )
 from app.observability.monitoring import (
     SystemHealthReport,
@@ -258,9 +264,12 @@ async def observability_alerts(
 
 @router.get("/trace")
 async def observability_trace(
+    response: Response,
     actor: Actor = Depends(require_role(ADMIN)),
 ):
     """Emit a diagnostic child span."""
+
+    response.headers["Cache-Control"] = "no-store"
 
     with trace_span(
         "observability.trace_check",
@@ -282,6 +291,7 @@ async def observability_trace(
 
 @router.get("/traces")
 async def list_recent_traces(
+    response: Response,
     limit: int = Query(
         30,
         ge=1,
@@ -291,33 +301,198 @@ async def list_recent_traces(
 ):
     """List recent in-memory OpenTelemetry traces."""
 
-    return get_trace_buffer().list_traces(
-        limit
-    )
+    response.headers["Cache-Control"] = "no-store"
+
+    return get_trace_buffer().list_traces(limit)
 
 
 @router.get("/traces/{trace_id}")
 async def get_trace_waterfall(
+    response: Response,
     trace_id: str = Path(
         ...,
         pattern=r"^[a-f0-9]{32}$",
     ),
     actor: Actor = Depends(require_role(ADMIN)),
 ):
-    """Retrieve the available spans for a trace ID."""
+    """Retrieve stored trace spans with local-buffer fallback."""
 
-    spans = get_trace_buffer().get_trace(
+    response.headers["Cache-Control"] = "no-store"
+
+    if int(trace_id, 16) == 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid trace ID",
+        )
+
+    settings = get_settings()
+
+    client = JaegerTraceClient(
+        base_url=settings.jaeger_query_url,
+        timeout_seconds=settings.jaeger_query_timeout_seconds,
+    )
+
+    local_spans = get_trace_buffer().get_trace(
         trace_id
     )
 
-    if not spans:
-        raise HTTPException(
-            status_code=404,
-            detail="Trace not found in recent buffer",
+    jaeger_available = True
+
+    try:
+        remote_spans = await client.get_trace(
+            trace_id
         )
+    except JaegerUnavailableError:
+        jaeger_available = False
+        remote_spans = []
+
+    merged: dict[str, dict] = {}
+
+    for span in local_spans:
+        parent_id = span.get("parent_span_id")
+
+        merged[span["span_id"]] = {
+            **span,
+            "service_name": settings.app_name,
+            "attributes": {
+                key: value
+                for key, value in span.get(
+                    "attributes", {}
+                ).items()
+                if key in SAFE_ATTRIBUTES
+                and isinstance(
+                    value, (str, int, float, bool)
+                )
+            },
+            "references": (
+                [{
+                    "type": "CHILD_OF",
+                    "trace_id": trace_id,
+                    "span_id": parent_id,
+                }]
+                if parent_id
+                else []
+            ),
+        }
+
+    for span in remote_spans:
+        merged[span["span_id"]] = span
+
+    if not merged:
+        raise HTTPException(
+            status_code=(
+                404 if jaeger_available else 503
+            ),
+            detail=(
+                "Trace not found"
+                if jaeger_available
+                else "Trace storage temporarily unavailable"
+            ),
+            headers={
+                "Cache-Control": "no-store",
+            },
+        )
+
+    spans = sorted(
+        merged.values(),
+        key=lambda item: (
+            item["start_ns"],
+            item["span_id"],
+        ),
+    )
+
+    start_ns = min(
+        span["start_ns"] for span in spans
+    )
+
+    end_ns = max(
+        span["end_ns"] for span in spans
+    )
+
+    span_ids = {
+        span["span_id"] for span in spans
+    }
+
+    for span in spans:
+        span["offset_ms"] = round(
+            (span["start_ns"] - start_ns)
+            / 1_000_000,
+            3,
+        )
+
+    missing_parents = sorted({
+        span["parent_span_id"]
+        for span in spans
+        if span.get("parent_span_id")
+        and span["parent_span_id"] not in span_ids
+    })
+
+    root_spans = [
+        span["span_id"]
+        for span in spans
+        if not span.get("parent_span_id")
+    ]
+
+    children: dict[str, list[str]] = {}
+
+    for span in spans:
+        parent_id = span.get("parent_span_id")
+
+        if parent_id:
+            children.setdefault(
+                parent_id, []
+            ).append(span["span_id"])
+
+    reachable: set[str] = set()
+    pending = list(root_spans)
+
+    while pending:
+        span_id = pending.pop()
+
+        if span_id in reachable:
+            continue
+
+        reachable.add(span_id)
+        pending.extend(
+            children.get(span_id, [])
+        )
+
+    hierarchy_connected = (
+        bool(root_spans)
+        and not missing_parents
+        and reachable == span_ids
+    )
+
+    error_count = sum(
+        span["status"] == "ERROR"
+        for span in spans
+    )
+
+    if remote_spans and local_spans:
+        source = "merged"
+    elif remote_spans:
+        source = "jaeger"
+    else:
+        source = "memory"
 
     return {
         "trace_id": trace_id,
+        "source": source,
+        "jaeger_available": jaeger_available,
         "span_count": len(spans),
+        "duration_ms": round(
+            max(0, end_ns - start_ns)
+            / 1_000_000,
+            3,
+        ),
+        "start_ns": start_ns,
+        "end_ns": end_ns,
+        "status": (
+            "ERROR" if error_count else "OK"
+        ),
+        "error_count": error_count,
+        "root_span_ids": root_spans,
+        "missing_parent_ids": missing_parents,
+        "hierarchy_connected": hierarchy_connected,
         "spans": spans,
     }
