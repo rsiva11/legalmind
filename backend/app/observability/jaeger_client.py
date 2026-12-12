@@ -19,9 +19,9 @@ SAFE_IDENTIFIER = re.compile(
 )
 SAFE_ROUTE = re.compile(r"^/[A-Za-z0-9_./{}:-]{0,159}$")
 HTTP_NAME = re.compile(
-    r"^(?:(?:HTTP|FastAPI)\\s+)?"
+    r"^(?:(?:HTTP|FastAPI)\s+)?"
     r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE)"
-    r"(?:\\s+.*)?$",
+    r"(?:\s+.*)?$",
     re.IGNORECASE,
 )
 
