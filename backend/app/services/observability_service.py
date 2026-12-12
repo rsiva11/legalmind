@@ -318,12 +318,33 @@ class ObservabilityService:
             }
 
         for span in remote_spans:
-            merged[span["span_id"]] = {
+            remote = {
                 **span,
                 "attributes": self._safe_attributes(
                     span.get("attributes") or {},
                 ),
             }
+            existing = merged.get(span["span_id"])
+            if existing is None:
+                merged[span["span_id"]] = remote
+                continue
+
+            # The in-process SDK holds the original named span. Jaeger's
+            # normalized representation must never replace it with "unknown".
+            if existing.get("name") in {
+                None, "", "unknown", "operation.unnamed", "operation.unknown"
+            }:
+                existing["name"] = remote.get("name") or existing.get("name")
+
+            if existing.get("status") != "ERROR" and remote.get("status") == "ERROR":
+                existing["status"] = "ERROR"
+
+            existing["attributes"] = {
+                **remote["attributes"],
+                **existing["attributes"],
+            }
+            if not existing.get("references"):
+                existing["references"] = remote.get("references") or []
 
         if not merged:
             raise ObservabilityError(
