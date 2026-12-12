@@ -424,3 +424,8 @@ button:disabled {
   .lm-app-shell-chat .lm-chat-section { overflow-y: auto; }
   .lm-chat-section > div { min-height: 8rem; }
 }
+
+.lm-brand-accent { color: #42691a; }
+.lm-auth-showcase .lm-brand-accent { color: var(--lm-primary); }
+.lm-card, .lm-btn-secondary, .lm-input { border-color: var(--lm-border); }
+.lm-page-description { color: var(--lm-text-secondary); }
