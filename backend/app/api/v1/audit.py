@@ -1,13 +1,12 @@
-
-"""Administrator-only audit event retrieval."""
+"""Administrator-only audit event routes."""
 
 from fastapi import (
     APIRouter,
     Depends,
-    HTTPException,
     Query,
 )
 
+from app.controllers.audit_controller import AuditController
 from app.core.roles import ADMIN
 from app.core.security import Actor, require_role
 from app.dependencies import get_audit_service
@@ -39,18 +38,12 @@ async def list_audit_events(
     ),
     actor: Actor = Depends(require_role(ADMIN)),
     audit: AuditService | None = Depends(
-        get_audit_service
+        get_audit_service,
     ),
-):
-    """Return recent audit events with trace IDs."""
+) -> list[AuditEvent]:
+    """Return recent authorized audit events."""
 
-    if audit is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Audit service is not initialized",
-        )
-
-    return await audit.list_events(
+    return await AuditController(audit).list_events(
         action=action,
         resource_id=resource_id,
         limit=limit,

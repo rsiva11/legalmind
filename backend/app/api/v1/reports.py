@@ -1,14 +1,13 @@
-
-"""Authorized contract report retrieval and export."""
+"""Authorized contract report retrieval and export routes."""
 
 from fastapi import (
     APIRouter,
     Depends,
-    HTTPException,
     Path,
     Response,
 )
 
+from app.controllers.report_controller import ReportController
 from app.core.roles import ADMIN, USER
 from app.core.security import Actor, require_role
 from app.dependencies import (
@@ -16,21 +15,16 @@ from app.dependencies import (
     get_orchestrator,
 )
 from app.human_review.release import ReleasedResult
-from app.human_review.report_safety import (
-    released_compliance,
-    released_risk,
-)
 from app.orchestration.orchestrator import Orchestrator
-from app.services.document_service import (
-    DocumentAccessError,
-    DocumentService,
+from app.services.document_service import DocumentService
+from app.services.report_application_service import (
+    ReportApplicationService,
 )
-from app.services.report_service import (
-    ReportNotReadyError,
-    ReportService,
-)
+from app.services.report_service import ReportService
+
 
 router = APIRouter()
+
 _reports = ReportService()
 
 JOB_ID = Path(
@@ -40,65 +34,23 @@ JOB_ID = Path(
 )
 
 
-async def _load_bundle(
-    job_id: str,
-    actor: Actor,
-    orchestrator: Orchestrator,
-    documents: DocumentService,
-):
-    """Authorize access before loading report content."""
+def get_report_controller(
+    orchestrator: Orchestrator = Depends(
+        get_orchestrator,
+    ),
+    documents: DocumentService = Depends(
+        get_document_service,
+    ),
+) -> ReportController:
+    """Construct the report controller with its dependencies."""
 
-    job = await orchestrator.get_authorized_job(
-        job_id,
-        actor,
+    service = ReportApplicationService(
+        orchestrator=orchestrator,
+        documents=documents,
+        renderer=_reports,
     )
 
-    if job is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Job not found",
-        )
-
-    if job.workflow != "full_analysis":
-        raise HTTPException(
-            status_code=404,
-            detail="Contract report not available",
-        )
-
-    doc_name = None
-
-    if job.document_id:
-        try:
-            document = await documents.get(
-                job.document_id,
-                actor,
-            )
-            doc_name = document.original_filename
-
-        except DocumentAccessError as exc:
-            raise HTTPException(
-                status_code=exc.status,
-                detail=exc.message,
-            ) from None
-
-    released = await orchestrator.get_authorized_result(
-        job_id,
-        actor,
-    )
-
-    try:
-        checked = _reports.ensure_released(released)
-
-    except ReportNotReadyError as exc:
-        raise HTTPException(
-            status_code=exc.status,
-            detail=exc.message,
-        ) from None
-
-    compliance = released_compliance(job.result)
-    risks = released_risk(job.result)
-
-    return checked, doc_name, compliance, risks
+    return ReportController(service)
 
 
 @router.get(
@@ -109,103 +61,77 @@ async def get_report_json(
     response: Response,
     job_id: str = JOB_ID,
     actor: Actor = Depends(require_role(USER, ADMIN)),
-    orchestrator: Orchestrator = Depends(
-        get_orchestrator
+    controller: ReportController = Depends(
+        get_report_controller,
     ),
-    documents: DocumentService = Depends(
-        get_document_service
-    ),
-):
-    """Return the released contract report as JSON."""
+) -> ReleasedResult:
+    """Retrieve the released contract report as JSON."""
 
-    checked, _, _, _ = await _load_bundle(
-        job_id,
-        actor,
-        orchestrator,
-        documents,
+    return await controller.get_json(
+        response=response,
+        job_id=job_id,
+        actor=actor,
     )
 
-    response.headers["Cache-Control"] = "no-store"
 
-    return checked
-
-
-@router.get("/{job_id}/markdown")
+@router.get(
+    "/{job_id}/markdown",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Released Markdown report",
+            "content": {
+                "text/markdown": {
+                    "schema": {
+                        "type": "string",
+                    },
+                },
+            },
+        },
+    },
+)
 async def download_report_markdown(
     job_id: str = JOB_ID,
     actor: Actor = Depends(require_role(USER, ADMIN)),
-    orchestrator: Orchestrator = Depends(
-        get_orchestrator
+    controller: ReportController = Depends(
+        get_report_controller,
     ),
-    documents: DocumentService = Depends(
-        get_document_service
-    ),
-):
-    """Download the released report as Markdown."""
+) -> Response:
+    """Download the released contract report as Markdown."""
 
-    checked, _, compliance, risks = await _load_bundle(
-        job_id,
-        actor,
-        orchestrator,
-        documents,
+    return await controller.download_markdown(
+        job_id=job_id,
+        actor=actor,
     )
 
-    markdown = _reports.to_markdown(
-        checked,
-        compliance=compliance,
-        risks=risks,
-    )
 
-    return Response(
-        content=markdown,
-        media_type="text/markdown; charset=utf-8",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="'
-                f'legalmind-report-{job_id}.md"'
-            ),
-            "Cache-Control": "no-store",
+@router.get(
+    "/{job_id}/pdf",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Released contract intelligence PDF",
+            "content": {
+                "application/pdf": {
+                    "schema": {
+                        "type": "string",
+                        "format": "binary",
+                    },
+                },
+            },
         },
-    )
-
-
-@router.get("/{job_id}/pdf")
+    },
+)
 async def download_report_pdf(
     job_id: str = JOB_ID,
     actor: Actor = Depends(require_role(USER, ADMIN)),
-    orchestrator: Orchestrator = Depends(
-        get_orchestrator
+    controller: ReportController = Depends(
+        get_report_controller,
     ),
-    documents: DocumentService = Depends(
-        get_document_service
-    ),
-):
-    """Download the released contract report as PDF."""
+) -> Response:
+    """Download the released contract intelligence PDF."""
 
-    checked, doc_name, compliance, risks = (
-        await _load_bundle(
-            job_id,
-            actor,
-            orchestrator,
-            documents,
-        )
-    )
-
-    pdf_bytes = _reports.to_pdf(
-        checked,
-        document_name=doc_name,
-        compliance=compliance,
-        risks=risks,
-    )
-
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="'
-                f'legalmind-report-{job_id}.pdf"'
-            ),
-            "Cache-Control": "no-store",
-        },
+    return await controller.download_pdf(
+        job_id=job_id,
+        actor=actor,
     )

@@ -1,5 +1,4 @@
-
-"""Central API router and endpoint registration."""
+"""Centralized LegalMind API registration."""
 
 from fastapi import APIRouter, Depends
 
@@ -9,7 +8,6 @@ from app.api.v1 import (
     auth,
     chat,
     compliance,
-    dev,
     documents,
     observability,
     reports,
@@ -26,7 +24,31 @@ def build_api_router(
     *,
     dev_endpoints: bool = False,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/v1")
+    """Construct the versioned application API router."""
+
+    router = APIRouter(
+        prefix="/api/v1",
+    )
+
+    # ---------------------------------------------------------
+    # Identity and access management.
+    # ---------------------------------------------------------
+
+    router.include_router(
+        auth.router,
+        prefix="/auth",
+        tags=["auth"],
+    )
+
+    router.include_router(
+        users.router,
+        prefix="/users",
+        tags=["users"],
+    )
+
+    # ---------------------------------------------------------
+    # Document management.
+    # ---------------------------------------------------------
 
     router.include_router(
         documents.router,
@@ -37,6 +59,10 @@ def build_api_router(
         ],
     )
 
+    # ---------------------------------------------------------
+    # Legal intelligence operations.
+    # ---------------------------------------------------------
+
     router.include_router(
         analysis.router,
         prefix="/analysis",
@@ -44,33 +70,9 @@ def build_api_router(
     )
 
     router.include_router(
-        review.router,
-        prefix="/review",
-        tags=["review"],
-    )
-
-    router.include_router(
-        observability.router,
-        prefix="/observability",
-        tags=["observability"],
-    )
-
-    router.include_router(
-        users.router,
-        prefix="/users",
-        tags=["users"],
-    )
-
-    router.include_router(
         chat.router,
         prefix="/chat",
         tags=["chat"],
-    )
-
-    router.include_router(
-        auth.router,
-        prefix="/auth",
-        tags=["auth"],
     )
 
     router.include_router(
@@ -85,11 +87,25 @@ def build_api_router(
         tags=["risks"],
     )
 
+    # ---------------------------------------------------------
+    # Human review and legal report generation.
+    # ---------------------------------------------------------
+
+    router.include_router(
+        review.router,
+        prefix="/review",
+        tags=["review"],
+    )
+
     router.include_router(
         reports.router,
         prefix="/reports",
         tags=["reports"],
     )
+
+    # ---------------------------------------------------------
+    # Audit and operational observability.
+    # ---------------------------------------------------------
 
     router.include_router(
         audit.router,
@@ -97,24 +113,47 @@ def build_api_router(
         tags=["audit"],
     )
 
-    if dev_endpoints:
+    router.include_router(
+        observability.router,
+        prefix="/observability",
+        tags=["observability"],
+    )
+
+    # ---------------------------------------------------------
+    # Development-only diagnostic operations.
+    # ---------------------------------------------------------
+
+    settings = get_settings()
+
+    if (
+        dev_endpoints
+        and settings.app_env == "development"
+    ):
+        from app.api.v1 import dev
+
         router.include_router(
             dev.router,
             prefix="/dev",
-            tags=["dev: synthetic data, development only"],
+            tags=[
+                "dev: synthetic data, development only",
+            ],
         )
 
     return router
 
 
 def _dev_enabled() -> bool:
+    """Determine whether development APIs are permitted."""
+
     settings = get_settings()
 
     return (
-        settings.enable_dev_endpoints
-        and settings.app_env == "development"
+        settings.app_env == "development"
+        and settings.enable_dev_endpoints
     )
 
+
+# Preserve compatibility with existing application imports.
 
 api_router = build_api_router(
     dev_endpoints=_dev_enabled(),

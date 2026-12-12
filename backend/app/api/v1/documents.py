@@ -1,18 +1,20 @@
-
-"""Authorized document lifecycle endpoints."""
+"""Authorized document lifecycle API routes."""
 
 from fastapi import (
     APIRouter,
     Depends,
     File,
-    HTTPException,
     Path,
     Query,
     Request,
     Response,
     UploadFile,
+    status,
 )
 
+from app.controllers.document_controller import (
+    DocumentController,
+)
 from app.core.roles import ADMIN, USER
 from app.core.security import Actor, require_role
 from app.dependencies import (
@@ -21,10 +23,11 @@ from app.dependencies import (
 )
 from app.schemas.contract import DocumentView
 from app.services.audit_service import AuditService
-from app.services.document_service import (
-    DocumentAccessError,
-    DocumentService,
+from app.services.document_lifecycle_service import (
+    DocumentLifecycleService,
 )
+from app.services.document_service import DocumentService
+
 
 router = APIRouter()
 
@@ -35,50 +38,34 @@ DOCUMENT_ID = Path(
 )
 
 
-def _refuse(
-    exc: DocumentAccessError,
-) -> HTTPException:
-    return HTTPException(
-        status_code=exc.status,
-        detail=exc.message,
-    )
-
-
 @router.post(
     "/upload",
     response_model=DocumentView,
-    status_code=202,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 async def upload_document(
     file: UploadFile = File(...),
     actor: Actor = Depends(require_role(USER, ADMIN)),
     service: DocumentService = Depends(
-        get_document_service
+        get_document_service,
     ),
     audit: AuditService | None = Depends(
-        get_audit_service
+        get_audit_service,
     ),
-):
+) -> DocumentView:
     """Upload and process a contract asynchronously."""
 
-    record = await service.upload(
-        file,
-        actor,
+    lifecycle = DocumentLifecycleService(
+        documents=service,
+        audit=audit,
     )
 
-    if audit is not None:
-        await audit.log_event(
-            actor=actor,
-            action="document_uploaded",
-            resource_type="document",
-            resource_id=record.document_id,
-            metadata={
-                "extension": record.extension,
-                "size_bytes": record.size_bytes,
-            },
-        )
-
-    return DocumentView.from_record(record)
+    return await DocumentController(
+        lifecycle,
+    ).upload_document(
+        file=file,
+        actor=actor,
+    )
 
 
 @router.get(
@@ -89,20 +76,21 @@ async def list_documents(
     limit: int = Query(50, ge=1, le=200),
     actor: Actor = Depends(require_role(USER, ADMIN)),
     service: DocumentService = Depends(
-        get_document_service
+        get_document_service,
     ),
-):
-    """Users see their documents; admins see all documents."""
+) -> list[DocumentView]:
+    """Users see their documents; administrators see all."""
 
-    records = await service.list_documents(
-        actor,
-        limit,
+    lifecycle = DocumentLifecycleService(
+        documents=service,
     )
 
-    return [
-        DocumentView.from_record(record)
-        for record in records
-    ]
+    return await DocumentController(
+        lifecycle,
+    ).list_documents(
+        actor=actor,
+        limit=limit,
+    )
 
 
 @router.get(
@@ -113,26 +101,26 @@ async def get_document(
     document_id: str = DOCUMENT_ID,
     actor: Actor = Depends(require_role(USER, ADMIN)),
     service: DocumentService = Depends(
-        get_document_service
+        get_document_service,
     ),
-):
+) -> DocumentView:
     """Retrieve an authorized document."""
 
-    try:
-        record = await service.get(
-            document_id,
-            actor,
-        )
+    lifecycle = DocumentLifecycleService(
+        documents=service,
+    )
 
-        return DocumentView.from_record(record)
-
-    except DocumentAccessError as exc:
-        raise _refuse(exc) from None
+    return await DocumentController(
+        lifecycle,
+    ).get_document(
+        document_id=document_id,
+        actor=actor,
+    )
 
 
 @router.delete(
     "/{document_id}",
-    status_code=204,
+    status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
 )
 async def delete_document(
@@ -140,29 +128,23 @@ async def delete_document(
     document_id: str = DOCUMENT_ID,
     actor: Actor = Depends(require_role(USER, ADMIN)),
     service: DocumentService = Depends(
-        get_document_service
+        get_document_service,
     ),
-):
+) -> Response:
     """Delete an authorized document and its reviews."""
 
-    try:
-        await service.delete(
-            document_id,
-            actor,
-        )
-
-    except DocumentAccessError as exc:
-        raise _refuse(exc) from None
-
-    reviews = getattr(
-        request.app.state,
-        "reviews",
-        None,
+    lifecycle = DocumentLifecycleService(
+        documents=service,
+        reviews=getattr(
+            request.app.state,
+            "reviews",
+            None,
+        ),
     )
 
-    if reviews is not None:
-        await reviews.delete_for_document(
-            document_id
-        )
-
-    return Response(status_code=204)
+    return await DocumentController(
+        lifecycle,
+    ).delete_document(
+        document_id=document_id,
+        actor=actor,
+    )
