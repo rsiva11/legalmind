@@ -51,13 +51,13 @@ const FEATURES = [
 function Brand() {
   return (
     <div className="flex items-center gap-3">
-      <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#ff7300] text-black shadow-lg shadow-orange-500/20">
+      <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#b8ff5d] text-black shadow-lg shadow-orange-500/20">
         <Scale className="h-6 w-6" />
       </div>
 
       <div>
         <div className="text-2xl font-black tracking-tight">
-          Legal<span className="text-[#ff7300]">Mind</span>
+          Legal<span className="text-[#b8ff5d]">Mind</span>
         </div>
 
         <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.2em] opacity-60">
@@ -70,7 +70,7 @@ function Brand() {
 
 function Showcase() {
   return (
-    <section className="relative isolate hidden min-h-[calc(100vh-24px)] flex-col justify-between overflow-hidden rounded-[28px] bg-black p-10 text-white lg:flex xl:p-14">
+    <section className="lm-auth-showcase relative isolate hidden flex-col justify-between overflow-hidden rounded-[28px] bg-black p-8 text-white lg:flex xl:p-10">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 lm-grid-pattern"
@@ -90,15 +90,15 @@ function Showcase() {
         <Brand />
       </div>
 
-      <div className="relative z-10 my-12 max-w-xl animate-page-in">
+      <div className="relative z-10 my-5 max-w-xl animate-page-in">
         <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-orange-500/20 bg-orange-500/10 px-4 py-2 text-xs font-semibold text-orange-300">
           <Sparkles className="h-4 w-4" />
           Intelligence meets law
         </div>
 
-        <h1 className="text-4xl font-black leading-[1.12] tracking-tight xl:text-6xl">
+        <h1 className="text-4xl font-black leading-[1.12] tracking-tight xl:text-5xl">
           Complex contracts.
-          <span className="mt-2 block text-[#ff7300]">
+          <span className="mt-2 block text-[#b8ff5d]">
             Clear decisions.
           </span>
         </h1>
@@ -109,7 +109,7 @@ function Showcase() {
           through one intelligent workspace.
         </p>
 
-        <div className="lm-stagger mt-10 space-y-3">
+        <div className="lm-stagger mt-5 space-y-2">
           {FEATURES.map(
             ({
               icon: Icon,
@@ -271,17 +271,17 @@ export default function AuthScreen({
   ];
 
   return (
-    <main className="min-h-screen bg-[#f8fafc] p-3 lg:grid lg:grid-cols-[1.05fr_1fr] lg:gap-4">
+    <main className="lm-auth-shell bg-[#f7f9f4] p-3 lg:grid lg:grid-cols-[1.05fr_1fr] lg:gap-4">
       <Showcase />
 
-      <section className="relative flex min-h-[calc(100vh-24px)] items-center justify-center px-3 py-10 sm:px-8">
+      <section className="lm-auth-form relative flex items-center justify-center px-3 py-4 sm:px-8">
         <div className="w-full max-w-[460px] animate-page-in">
           <div className="mb-9 text-zinc-950 lg:hidden">
             <Brand />
           </div>
 
-          <div className="lm-card p-6 sm:p-9">
-            <div className="mb-8">
+          <div className="lm-card p-5 sm:p-7">
+            <div className="mb-5">
               <div className="mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-orange-50 text-orange-600">
                 {isRegister ? (
                   <UserRound className="h-6 w-6" />
