@@ -1,4 +1,5 @@
-"""Administrator-only system observability API routes."""
+
+"""Administrator-only observability API routes."""
 
 from fastapi import (
     APIRouter,
@@ -13,11 +14,17 @@ from app.controllers.observability_controller import (
 )
 from app.core.roles import ADMIN
 from app.core.security import Actor, require_role
+from app.dependencies import get_orchestrator
 from app.observability.alerts import Alert
 from app.observability.monitoring import SystemHealthReport
+from app.orchestration.orchestrator import Orchestrator
+from app.schemas.performance import JobPerformanceReport
 from app.services.monitoring_service import MonitoringService
 from app.services.observability_service import (
     ObservabilityService,
+)
+from app.services.performance_service import (
+    PerformanceService,
 )
 
 
@@ -25,11 +32,11 @@ router = APIRouter()
 
 
 def get_observability_controller() -> ObservabilityController:
-    """Provide the observability controller."""
 
     return ObservabilityController(
         monitoring=MonitoringService(),
         observability=ObservabilityService(),
+        performance=PerformanceService(),
     )
 
 
@@ -39,40 +46,49 @@ def get_observability_controller() -> ObservabilityController:
 )
 async def observability_health(
     response: Response,
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
     controller: ObservabilityController = Depends(
-        get_observability_controller,
+        get_observability_controller
     ),
 ):
-    """Return component health information."""
 
-    return await controller.health(response)
+    return await controller.health(
+        response
+    )
 
 
 @router.get("/metrics")
 async def observability_metrics(
     response: Response,
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
     controller: ObservabilityController = Depends(
-        get_observability_controller,
+        get_observability_controller
     ),
 ):
-    """Return the current runtime metrics snapshot."""
 
-    return await controller.metrics(response)
+    return await controller.metrics(
+        response
+    )
 
 
 @router.get("/costs")
 async def observability_costs(
     response: Response,
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
     controller: ObservabilityController = Depends(
-        get_observability_controller,
+        get_observability_controller
     ),
 ):
-    """Return estimated LLM costs and token consumption."""
 
-    return await controller.costs(response)
+    return await controller.costs(
+        response
+    )
 
 
 @router.get(
@@ -81,27 +97,33 @@ async def observability_costs(
 )
 async def observability_alerts(
     response: Response,
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
     controller: ObservabilityController = Depends(
-        get_observability_controller,
+        get_observability_controller
     ),
 ):
-    """Return current runtime threshold alerts."""
 
-    return await controller.alerts(response)
+    return await controller.alerts(
+        response
+    )
 
 
 @router.get("/trace")
 async def observability_trace(
     response: Response,
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
     controller: ObservabilityController = Depends(
-        get_observability_controller,
+        get_observability_controller
     ),
 ):
-    """Emit a diagnostic tracing span."""
 
-    return await controller.trace(response)
+    return await controller.trace(
+        response
+    )
 
 
 @router.get("/traces")
@@ -112,12 +134,13 @@ async def list_recent_traces(
         ge=1,
         le=100,
     ),
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
     controller: ObservabilityController = Depends(
-        get_observability_controller,
+        get_observability_controller
     ),
 ):
-    """Return recent OpenTelemetry traces."""
 
     return await controller.list_traces(
         response,
@@ -132,14 +155,45 @@ async def get_trace_waterfall(
         ...,
         pattern=r"^[a-f0-9]{32}$",
     ),
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
     controller: ObservabilityController = Depends(
-        get_observability_controller,
+        get_observability_controller
     ),
 ):
-    """Retrieve a trace waterfall from available storage."""
 
     return await controller.trace_waterfall(
         response,
         trace_id,
+    )
+
+
+@router.get(
+    "/performance/jobs/{job_id}",
+    response_model=JobPerformanceReport,
+)
+async def get_job_performance(
+    response: Response,
+    job_id: str = Path(
+        ...,
+        pattern=r"^[a-f0-9]{32}$",
+    ),
+    actor: Actor = Depends(
+        require_role(ADMIN)
+    ),
+    orchestrator: Orchestrator = Depends(
+        get_orchestrator
+    ),
+    controller: ObservabilityController = Depends(
+        get_observability_controller
+    ),
+) -> JobPerformanceReport:
+    """Retrieve job-level performance diagnostics."""
+
+    return await controller.job_performance(
+        response=response,
+        job_id=job_id,
+        actor=actor,
+        orchestrator=orchestrator,
     )

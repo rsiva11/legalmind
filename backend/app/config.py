@@ -1,5 +1,7 @@
+
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,7 +22,11 @@ class Settings(BaseSettings):
 
     upload_dir: str = "uploads"
     max_upload_mb: int = 10
-    allowed_extensions: list[str] = [".pdf", ".docx", ".txt"]
+    allowed_extensions: list[str] = [
+        ".pdf",
+        ".docx",
+        ".txt",
+    ]
 
     chunk_max_chars: int = 1200
     chunk_overlap_chars: int = 150
@@ -40,6 +46,7 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     groq_timeout_seconds: float = 30.0
     groq_max_retries: int = 2
+
     llm_temperature: float = 0.1
     llm_max_tokens: int = 1024
 
@@ -49,6 +56,7 @@ class Settings(BaseSettings):
 
     risk_rules_dir: str = "../data/risk_rules"
     rule_registry_dir: str = "../data/rule_registry"
+
     risk_threshold_medium: int = 20
     risk_threshold_high: int = 40
     risk_threshold_critical: int = 70
@@ -61,6 +69,14 @@ class Settings(BaseSettings):
     workflow_timeout_seconds: float = 300.0
     max_concurrent_jobs: int = 2
 
+    # Run independent semantic verification batches
+    # concurrently without changing verification rules.
+    verification_max_parallel_batches: int = Field(
+        default=2,
+        ge=1,
+        le=4,
+    )
+
     tool_max_calls_per_request: int = 5
     tool_timeout_seconds: float = 10.0
 
@@ -69,18 +85,25 @@ class Settings(BaseSettings):
 
     knowledge_dir: str = "../data/legal_knowledge"
     knowledge_collection: str = "knowledge_chunks"
-    knowledge_vector_index_name: str = "knowledge_vector_index"
-    knowledge_allowed_jurisdictions: list[str] = ["India"]
+    knowledge_vector_index_name: str = (
+        "knowledge_vector_index"
+    )
+    knowledge_allowed_jurisdictions: list[str] = [
+        "India",
+    ]
     knowledge_top_k: int = 4
     knowledge_min_score: float = 0.0
     knowledge_context_max_chars: int = 6000
+
     llm_reasoning_effort: str | None = None
 
-    groq_tpm_limit: int = 8000   # your account's tokens-per-minute limit; 0 turns the limiter off
-    groq_tpm_safety: float = 0.9  # use only this share of it, because token counts are estimates
+    # Must match the provider's actual provisioned TPM.
+    # Zero disables only the local token limiter.
+    groq_tpm_limit: int = 8000
+    groq_tpm_safety: float = 0.9
 
     reviews_collection: str = "reviews"
-    review_hold_flagged: bool = True 
+    review_hold_flagged: bool = True
 
     dev_user_api_key: str = ""
     dev_reviewer_api_key: str = ""

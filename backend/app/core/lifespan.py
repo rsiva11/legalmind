@@ -1,3 +1,4 @@
+
 """LegalMind application startup and shutdown lifecycle."""
 
 from contextlib import asynccontextmanager
@@ -5,6 +6,9 @@ import logging
 
 from fastapi import FastAPI
 
+from app.agents.verification.optimized_agent import (
+    OptimizedVerificationAgent,
+)
 from app.config import get_settings
 from app.core.roles import ADMIN, USER
 from app.core.security import configured_keys
@@ -29,10 +33,18 @@ from app.database.repositories.review_repository import (
 from app.database.repositories.user_repository import (
     MongoUserStore,
 )
-from app.human_review.approval_service import ApprovalService
-from app.human_review.escalation import EscalationService
-from app.human_review.review_service import ReviewService
-from app.knowledge.knowledge_store import MongoKnowledgeBackend
+from app.human_review.approval_service import (
+    ApprovalService,
+)
+from app.human_review.escalation import (
+    EscalationService,
+)
+from app.human_review.review_service import (
+    ReviewService,
+)
+from app.knowledge.knowledge_store import (
+    MongoKnowledgeBackend,
+)
 from app.observability.opentelemetry import (
     init_opentelemetry,
     shutdown_opentelemetry,
@@ -40,10 +52,14 @@ from app.observability.opentelemetry import (
 from app.orchestration.orchestrator import Orchestrator
 from app.orchestration.task_manager import TaskManager
 from app.orchestration.workflow import WorkflowDeps
-from app.rule_governance.service import RuleGovernanceService
+from app.rule_governance.service import (
+    RuleGovernanceService,
+)
 from app.services.audit_service import AuditService
 from app.services.auth_service import AuthService
-from app.services.document_processor import DocumentProcessor
+from app.services.document_processor import (
+    DocumentProcessor,
+)
 from app.services.document_service import DocumentService
 
 
@@ -69,8 +85,10 @@ async def validate_user_roles() -> None:
 
     if invalid_count:
         raise RuntimeError(
-            f"{invalid_count} account(s) contain unsupported roles. "
-            "Run app.database.migrate_user_roles before startup."
+            f"{invalid_count} account(s) contain "
+            "unsupported roles. Run "
+            "app.database.migrate_user_roles "
+            "before startup."
         )
 
     active_admins = await collection.count_documents(
@@ -83,17 +101,19 @@ async def validate_user_roles() -> None:
     if active_admins == 0:
         logger.warning(
             "No active database administrator exists. "
-            "Administrative account provisioning is required.",
+            "Administrative account provisioning "
+            "is required.",
         )
 
     logger.info(
-        "User role validation completed; active admins=%d",
+        "User role validation completed; "
+        "active admins=%d",
         active_admins,
     )
 
 
 def _log_environment_configuration() -> None:
-    """Report development configuration without exposing secrets."""
+    """Report configuration without exposing secrets."""
 
     settings = get_settings()
 
@@ -116,25 +136,34 @@ def _log_environment_configuration() -> None:
             "outside development",
         )
 
+    logger.info(
+        "Analysis performance configuration: "
+        "verification_parallel_batches=%d "
+        "groq_tpm_limit=%d "
+        "groq_tpm_safety=%.2f "
+        "analysis_token_budget=%d "
+        "workflow_timeout_seconds=%.1f",
+        settings.verification_max_parallel_batches,
+        settings.groq_tpm_limit,
+        settings.groq_tpm_safety,
+        settings.analysis_token_budget,
+        settings.workflow_timeout_seconds,
+    )
+
 
 @asynccontextmanager
-async def lifespan(
-    app: FastAPI,
-):
+async def lifespan(app: FastAPI):
     """Initialize application services and release resources."""
 
     settings = get_settings()
 
     processor: DocumentProcessor | None = None
-
     orchestrator: Orchestrator | None = None
 
     app.state.ready = False
 
     try:
-        # -----------------------------------------------------
-        # 1. Initialize observability infrastructure.
-        # -----------------------------------------------------
+        # 1. Initialize observability.
 
         if settings.otel_enabled:
             init_opentelemetry(
@@ -146,9 +175,7 @@ async def lifespan(
                 ),
             )
 
-        # -----------------------------------------------------
-        # 2. Initialize database infrastructure.
-        # -----------------------------------------------------
+        # 2. Initialize database.
 
         await connect_to_mongo()
 
@@ -156,9 +183,7 @@ async def lifespan(
 
         await ensure_indexes()
 
-        # -----------------------------------------------------
-        # 3. Initialize authentication and knowledge services.
-        # -----------------------------------------------------
+        # 3. Initialize authentication and knowledge.
 
         user_store = MongoUserStore()
 
@@ -176,9 +201,7 @@ async def lifespan(
 
         _log_environment_configuration()
 
-        # -----------------------------------------------------
-        # 4. Initialize document processing services.
-        # -----------------------------------------------------
+        # 4. Initialize document processing.
 
         document_store = MongoDocumentStore()
 
@@ -195,9 +218,7 @@ async def lifespan(
 
         await processor.recover_orphans()
 
-        # -----------------------------------------------------
-        # 5. Initialize job and human review repositories.
-        # -----------------------------------------------------
+        # 5. Initialize jobs and human review.
 
         job_store = MongoJobStore()
 
@@ -219,16 +240,17 @@ async def lifespan(
             MongoAuditStore(),
         )
 
-        # -----------------------------------------------------
         # 6. Initialize legal intelligence orchestration.
-        # -----------------------------------------------------
 
         rule_governance = RuleGovernanceService(
             auth_service=auth_service,
         )
 
+        # Optimized semantic verification is injected here.
+        # All other workflow dependencies remain unchanged.
         workflow_deps = WorkflowDeps(
             rule_governance=rule_governance,
+            verification=OptimizedVerificationAgent(),
         )
 
         task_manager = TaskManager(
@@ -242,9 +264,7 @@ async def lifespan(
             workflow_deps=workflow_deps,
         )
 
-        # -----------------------------------------------------
         # 7. Register application services.
-        # -----------------------------------------------------
 
         app.state.job_store = job_store
 
@@ -258,16 +278,17 @@ async def lifespan(
 
         app.state.orchestrator = orchestrator
 
-        # -----------------------------------------------------
-        # 8. Start background orchestration.
-        # -----------------------------------------------------
+        # 8. Recover jobs and enable readiness.
 
         await orchestrator.startup()
 
         app.state.ready = True
 
         logger.info(
-            "LegalMind application startup completed",
+            "LegalMind application startup completed: "
+            "optimized_verification_enabled=true "
+            "parallel_batches=%d",
+            settings.verification_max_parallel_batches,
         )
 
         yield

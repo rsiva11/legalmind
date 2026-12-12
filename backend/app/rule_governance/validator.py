@@ -3,13 +3,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+
 from datetime import date
 from pathlib import Path, PurePosixPath
 
 from app.core.exceptions import LegalMindError
-from app.rule_governance.context import validate_recorded_approver
+from app.rule_governance.context import (
+    validate_recorded_approver,
+)
 from app.rule_governance.schemas import (
     LoadedRuleRegistry,
     RuleSetEntry,
@@ -17,8 +21,17 @@ from app.rule_governance.schemas import (
 from app.services.auth_service import AuthService
 
 
+DEVELOPMENT_ENVIRONMENTS = frozenset({
+    "development",
+    "testing",
+    "test",
+})
+
+HASH_CHUNK_SIZE = 1024 * 1024
+
+
 class RuleValidationError(LegalMindError):
-    """Raised when a rule set fails integrity or eligibility checks."""
+    """A rule set failed governance or integrity validation."""
 
     def __init__(
         self,
@@ -26,6 +39,7 @@ class RuleValidationError(LegalMindError):
         *,
         code: str = "rule_validation_error",
     ) -> None:
+
         super().__init__(
             message,
             status_code=503,
@@ -37,13 +51,16 @@ def _registered_entry(
     registry: LoadedRuleRegistry,
     entry: RuleSetEntry,
 ) -> None:
-    """Ensure the supplied entry belongs to the loaded registry."""
+    """Confirm that an entry belongs to the registry snapshot."""
 
-    registered = registry.get(entry.id)
+    registered = registry.get(
+        entry.id
+    )
 
     if registered is None or registered != entry:
         raise RuleValidationError(
-            "The rule set is not registered in the loaded registry",
+            "The rule set is not registered "
+            "in the loaded registry",
             code="rule_set_not_registered",
         )
 
@@ -52,25 +69,40 @@ def resolve_rule_file(
     registry: LoadedRuleRegistry,
     entry: RuleSetEntry,
 ) -> Path:
-    """
-    Resolve a registered YAML file safely beneath the data directory.
+    """Safely resolve a registered rule file."""
 
-    Reject missing files, symlinks, path traversal, and non-file targets.
-    """
+    _registered_entry(
+        registry,
+        entry,
+    )
 
-    _registered_entry(registry, entry)
+    try:
+        root = Path(
+            registry.data_directory
+        ).resolve(strict=True)
 
-    root = Path(registry.data_directory).resolve(strict=True)
+    except OSError:
+        raise RuleValidationError(
+            "Rule data directory is unavailable",
+            code="rule_data_directory_unavailable",
+        ) from None
 
     if not root.is_dir():
-        raise RuleValidationError("Rule data directory is unavailable")
+        raise RuleValidationError(
+            "Rule data directory is unavailable"
+        )
 
-    relative = PurePosixPath(entry.file)
+    relative = PurePosixPath(
+        entry.file
+    )
 
     if (
         relative.is_absolute()
         or not relative.parts
-        or any(part in {"", ".", ".."} for part in relative.parts)
+        or any(
+            part in {"", ".", ".."}
+            for part in relative.parts
+        )
     ):
         raise RuleValidationError(
             "Unsafe rule file path",
@@ -79,32 +111,46 @@ def resolve_rule_file(
 
     candidate = root
 
-    # Reject symlinks in every path component, not just the final file.
     for part in relative.parts:
         candidate = candidate / part
 
         if candidate.is_symlink():
             raise RuleValidationError(
-                "Rule files cannot be accessed through symbolic links",
+                "Rule files cannot be accessed "
+                "through symbolic links",
                 code="rule_file_symlink",
             )
 
     try:
-        resolved = candidate.resolve(strict=True)
+        resolved = candidate.resolve(
+            strict=True
+        )
+
         resolved.relative_to(root)
-    except (OSError, ValueError):
+
+    except (
+        OSError,
+        ValueError,
+    ):
         raise RuleValidationError(
-            "Rule file is missing or resolves outside the data directory",
+            "Rule file is missing or resolves "
+            "outside the data directory",
             code="unsafe_rule_file_path",
         ) from None
 
     if not resolved.is_file():
         raise RuleValidationError(
-            "Registered rule path does not point to a file"
+            "Registered rule path does not "
+            "point to a file"
         )
 
-    if resolved.suffix.lower() not in {".yaml", ".yml"}:
-        raise RuleValidationError("Rule file must be YAML")
+    if resolved.suffix.lower() not in {
+        ".yaml",
+        ".yml",
+    }:
+        raise RuleValidationError(
+            "Rule file must be YAML"
+        )
 
     return resolved
 
@@ -113,19 +159,24 @@ def validate_rule_file(
     registry: LoadedRuleRegistry,
     entry: RuleSetEntry,
 ) -> Path:
-    """
-    Verify the registered rule file exists and matches its SHA-256 digest.
+    """Verify current rule-file contents against SHA-256.
 
-    Returns the verified file path.
+    Integrity decisions are deliberately not cached.
     """
 
-    path = resolve_rule_file(registry, entry)
+    path = resolve_rule_file(
+        registry,
+        entry,
+    )
 
     try:
         digest = hashlib.sha256()
 
         with path.open("rb") as file:
-            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            for chunk in iter(
+                lambda: file.read(HASH_CHUNK_SIZE),
+                b"",
+            ):
                 digest.update(chunk)
 
     except OSError:
@@ -134,11 +185,13 @@ def validate_rule_file(
             code="rule_file_unreadable",
         ) from None
 
-    actual_hash = digest.hexdigest()
-
-    if not hmac.compare_digest(actual_hash, entry.sha256):
+    if not hmac.compare_digest(
+        digest.hexdigest(),
+        entry.sha256,
+    ):
         raise RuleValidationError(
-            f"SHA-256 verification failed for rule set '{entry.id}'",
+            f"SHA-256 verification failed "
+            f"for rule set '{entry.id}'",
             code="rule_file_checksum_mismatch",
         )
 
@@ -153,22 +206,28 @@ async def validate_rule_set_for_use(
     auth_service: AuthService | None = None,
     today: date | None = None,
 ) -> Path:
-    """
-    Validate a rule set before it is used.
+    """Validate rule eligibility for the current execution.
 
-    Development and testing environments may use example rule sets.
-    Production requires an approved rule set explicitly marked
-    production_allowed, with a currently active senior approver.
-
-    Returns the verified YAML file path.
+    No approval, expiry, authorization or checksum
+    decision is reused from an earlier analysis.
     """
 
-    _registered_entry(registry, entry)
+    _registered_entry(
+        registry,
+        entry,
+    )
 
     current_date = today or date.today()
-    environment = app_env.strip().lower()
 
-    if entry.status in {"expired", "revoked"}:
+    environment = (
+        app_env.strip().lower()
+    )
+
+    if entry.status in {
+        "expired",
+        "revoked",
+        "under_review",
+    }:
         raise RuleValidationError(
             f"Rule set '{entry.id}' is {entry.status}",
             code="rule_set_unavailable",
@@ -176,7 +235,8 @@ async def validate_rule_set_for_use(
 
     if current_date < entry.validity.effective_from:
         raise RuleValidationError(
-            f"Rule set '{entry.id}' is not yet effective",
+            f"Rule set '{entry.id}' "
+            "is not yet effective",
             code="rule_set_not_effective",
         )
 
@@ -185,26 +245,43 @@ async def validate_rule_set_for_use(
         and current_date > entry.validity.effective_until
     ):
         raise RuleValidationError(
-            f"Rule set '{entry.id}' has passed its validity period",
+            f"Rule set '{entry.id}' "
+            "has passed its validity period",
             code="rule_set_expired",
         )
 
-    if environment not in {"development", "testing", "test"}:
-        if entry.status != "approved" or not entry.production_allowed:
+    if environment not in DEVELOPMENT_ENVIRONMENTS:
+
+        if (
+            entry.status != "approved"
+            or not entry.production_allowed
+        ):
             raise RuleValidationError(
-                f"Rule set '{entry.id}' is not approved for production",
+                f"Rule set '{entry.id}' "
+                "is not approved for production",
                 code="rule_set_not_production_approved",
             )
 
         if auth_service is None:
             raise RuleValidationError(
-                "Authentication service is required to verify the rule approver",
-                code="rule_approver_verification_unavailable",
+                "Authentication service is required "
+                "to verify the rule approver",
+                code=(
+                    "rule_approver_verification_unavailable"
+                ),
             )
 
+        # Revalidate the approver's current identity,
+        # eligibility and authorization on every load.
         await validate_recorded_approver(
             entry.approval.approved_by,
             auth_service,
         )
 
-    return validate_rule_file(registry, entry)
+    # Filesystem traversal, reading and hashing must
+    # not block the asynchronous workflow event loop.
+    return await asyncio.to_thread(
+        validate_rule_file,
+        registry,
+        entry,
+    )

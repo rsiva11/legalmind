@@ -1,8 +1,9 @@
 
-"""Multi-query retrieval and coverage-aware contract context selection."""
+"""Coverage-aware contract retrieval with static-query caching."""
 
 import asyncio
 import logging
+
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -14,6 +15,7 @@ from app.schemas.document import (
     RetrievalResult,
     RetrievedChunk,
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,7 @@ FACT_QUERIES = {
         "have jurisdiction?"
     ),
 }
+
 
 CLAUSE_QUERIES = {
     "termination": (
@@ -90,7 +93,12 @@ CLAUSE_QUERIES = {
     ),
 }
 
-RetrieveFn = Callable[..., Awaitable[RetrievalResult]]
+
+RetrieveFn = Callable[
+    ...,
+    Awaitable[RetrievalResult],
+]
+
 
 CRITICAL_FACTS = (
     "parties",
@@ -102,7 +110,7 @@ CRITICAL_FACTS = (
 
 @dataclass
 class ChunkMatch:
-    """One unique chunk and its query-specific retrieval scores."""
+    """Unique evidence chunk with query-specific scores."""
 
     chunk: RetrievedChunk
 
@@ -112,17 +120,22 @@ class ChunkMatch:
 
     @property
     def best_score(self) -> float:
-        return max(self.query_scores.values())
+        return max(
+            self.query_scores.values()
+        )
 
     @property
     def hits(self) -> int:
-        return len(self.query_scores)
+        return len(
+            self.query_scores
+        )
 
     def add(
         self,
         query: str,
         chunk: RetrievedChunk,
     ) -> None:
+
         previous = self.query_scores.get(
             query,
             float("-inf"),
@@ -139,7 +152,7 @@ class ChunkMatch:
 
 @dataclass
 class AnalysisRetrieval:
-    """Internal retrieval results with query provenance."""
+    """Internal retrieval result and query provenance."""
 
     result: RetrievalResult
     matches: dict[int, ChunkMatch]
@@ -147,7 +160,6 @@ class AnalysisRetrieval:
 
 
 def _rank_key(match: ChunkMatch):
-    """Preserve deterministic similarity-first ranking."""
 
     return (
         -match.best_score,
@@ -177,6 +189,8 @@ async def _collect(
             "top_k must be a positive integer"
         )
 
+    # Application-defined queries only.
+    # No user question or document text is included.
     queries = tuple(
         dict.fromkeys([
             *FACT_QUERIES.values(),
@@ -184,21 +198,33 @@ async def _collect(
         ])
     )
 
-    concurrency = max(1, concurrency)
+    concurrency = max(
+        1,
+        concurrency,
+    )
 
     if retrieve_fn is None:
+
         results = await retrieve_many(
             list(queries),
             document_id,
             k,
             concurrency=concurrency,
+            cache_static_queries=True,
         )
 
     else:
-        semaphore = asyncio.Semaphore(concurrency)
 
-        async def one(query: str) -> RetrievalResult:
+        semaphore = asyncio.Semaphore(
+            concurrency
+        )
+
+        async def one(
+            query: str,
+        ) -> RetrievalResult:
+
             async with semaphore:
+
                 return await retrieve_fn(
                     query,
                     document_id,
@@ -216,11 +242,13 @@ async def _collect(
 
     matches: dict[int, ChunkMatch] = {}
 
-    for query, result in zip(queries, results):
+    for query, result in zip(
+        queries,
+        results,
+    ):
+
         for chunk in result.chunks:
 
-            # Defence in depth: never accept evidence
-            # belonging to another document.
             if chunk.document_id != document_id:
                 raise RuntimeError(
                     "Retrieved evidence document mismatch"
@@ -231,8 +259,6 @@ async def _collect(
                 ChunkMatch(chunk=chunk),
             )
 
-            # The same document/chunk identity must
-            # always refer to the same source content.
             if (
                 match.chunk.text != chunk.text
                 or match.chunk.page_number
@@ -242,7 +268,10 @@ async def _collect(
                     "Conflicting retrieved chunk identity"
                 )
 
-            match.add(query, chunk)
+            match.add(
+                query,
+                chunk,
+            )
 
     findings = list({
         (
@@ -265,7 +294,8 @@ async def _collect(
     ]
 
     logger.info(
-        "Analysis retrieval: queries=%d unique_chunks=%d",
+        "Analysis retrieval: "
+        "queries=%d unique_chunks=%d",
         len(queries),
         len(chunks),
     )
@@ -289,12 +319,7 @@ async def retrieve_for_analysis(
     top_k: int | None = None,
     concurrency: int = 4,
 ) -> RetrievalResult:
-    """Return deduplicated, similarity-ranked evidence.
-
-    The existing public ranking contract is preserved.
-    Coverage-aware ordering is applied during full
-    analysis context construction.
-    """
+    """Return deduplicated similarity-ranked evidence."""
 
     collected = await _collect(
         document_id,
@@ -309,11 +334,7 @@ async def retrieve_for_analysis(
 def _coverage_order(
     collected: AnalysisRetrieval,
 ) -> list[RetrievedChunk]:
-    """Prioritize query coverage before redundant evidence.
-
-    Query matches indicate retrieval coverage, not
-    confirmation that a contractual fact exists.
-    """
+    """Prioritize evidence coverage before redundancy."""
 
     ranked = sorted(
         collected.matches.values(),
@@ -321,16 +342,22 @@ def _coverage_order(
     )
 
     selected: list[RetrievedChunk] = []
+
     selected_ids: set[int] = set()
 
     def add(match: ChunkMatch) -> None:
+
         index = match.chunk.chunk_index
 
         if index not in selected_ids:
+
             selected_ids.add(index)
             selected.append(match.chunk)
 
-    def best_for(query: str) -> ChunkMatch | None:
+    def best_for(
+        query: str,
+    ) -> ChunkMatch | None:
+
         candidates = [
             match
             for match in ranked
@@ -348,15 +375,17 @@ def _coverage_order(
             ),
         )
 
-    # Phase 1: protect essential contractual facts.
+    # Protect essential contractual facts.
     for fact in CRITICAL_FACTS:
-        match = best_for(FACT_QUERIES[fact])
+
+        match = best_for(
+            FACT_QUERIES[fact]
+        )
 
         if match is not None:
             add(match)
 
-    # Phase 2: prioritize one representative passage
-    # for every remaining fact and clause query.
+    # Prioritize remaining fact and clause categories.
     remaining_queries = [
         query
         for key, query in FACT_QUERIES.items()
@@ -367,12 +396,17 @@ def _coverage_order(
         CLAUSE_QUERIES.values()
     )
 
-    representatives: dict[int, ChunkMatch] = {}
+    representatives: dict[
+        int,
+        ChunkMatch,
+    ] = {}
 
     for query in remaining_queries:
+
         match = best_for(query)
 
         if match is not None:
+
             representatives[
                 match.chunk.chunk_index
             ] = match
@@ -383,8 +417,7 @@ def _coverage_order(
     ):
         add(match)
 
-    # Phase 3: fill remaining capacity with other
-    # relevant evidence in existing ranking order.
+    # Fill remaining capacity in relevance order.
     for match in ranked:
         add(match)
 
@@ -395,7 +428,7 @@ def _log_coverage(
     collected: AnalysisRetrieval,
     context: BuiltContext,
 ) -> None:
-    """Log retrieval coverage without logging contract text."""
+    """Log coverage without exposing contract contents."""
 
     included = {
         evidence.chunk_index
@@ -418,6 +451,7 @@ def _log_coverage(
     critical_top_hits = {}
 
     for key in CRITICAL_FACTS:
+
         query = FACT_QUERIES[key]
 
         candidates = [
@@ -427,7 +461,9 @@ def _log_coverage(
         ]
 
         if not candidates:
+
             critical_top_hits[key] = "no_match"
+
             continue
 
         best = min(
@@ -466,22 +502,28 @@ async def build_analysis_context(
     document_id: str,
     **kwargs,
 ) -> BuiltContext:
-    """Build a bounded, coverage-prioritized evidence context."""
+    """Construct a bounded, coverage-prioritized context."""
 
     collected = await _collect(
         document_id,
         **kwargs,
     )
 
-    ordered = _coverage_order(collected)
+    ordered = _coverage_order(
+        collected
+    )
 
     prioritized = collected.result.model_copy(
-        update={"chunks": ordered}
+        update={
+            "chunks": ordered,
+        }
     )
 
     context = build_context(
         prioritized,
-        max_chars=get_settings().analysis_context_max_chars,
+        max_chars=(
+            get_settings().analysis_context_max_chars
+        ),
     )
 
     _log_coverage(
