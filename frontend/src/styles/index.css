@@ -44,7 +44,7 @@ html {
 
 body {
   margin: 0;
-  min-height: 100vh;
+  min-height: 100dvh;
   font-family: Inter, system-ui, -apple-system,
     BlinkMacSystemFont, "Segoe UI", sans-serif;
   background: var(--lm-bg);
@@ -52,7 +52,7 @@ body {
 }
 
 #root {
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 h1,
@@ -404,4 +404,23 @@ button:disabled {
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+.lm-pipeline-scroll { margin-top: 1.5rem; overflow-x: auto; padding-block: .75rem; overscroll-behavior-x: contain; }
+.lm-execution-nodes { display: flex; align-items: flex-start; min-width: max-content; padding: 0; margin: 0; list-style: none; }
+.lm-execution-item { position: relative; display: flex; flex: 1 0 132px; width: 132px; min-width: 132px; align-items: center; flex-direction: column; text-align: center; padding-inline: .5rem; }
+.lm-execution-item:not(:last-child)::after { content: ""; position: absolute; width: calc(100% - 3.5rem); height: 2px; background: #718071; top: 1.75rem; left: calc(50% + 1.75rem); transition: background-color .25s; }
+.lm-execution-item[data-state="completed"]:not(:last-child)::after { background: var(--lm-primary); }
+.lm-execution-node { position: relative; display: inline-grid; place-items: center; height: 3.5rem; width: 3.5rem; flex-shrink: 0; border: 2px solid #899487; border-radius: 50%; color: inherit; }
+.lm-execution-node[data-state="completed"] { background: var(--lm-primary); border-color: var(--lm-primary); color: #172116; }
+.lm-execution-node[data-state="running"] { border-color: #527d1e; color: #527d1e; animation: glowPulse 2.5s infinite; }
+.lm-execution-node[data-state="failed"] { color: #f87171; border-color: #f87171; }
+.lm-execution-node[data-state="skipped"], .lm-execution-node[data-state="unknown"] { border-style: dashed; }
+.lm-overall-progress { display: flex; align-items: center; gap: .9rem; margin-top: 1.5rem; padding: 1rem; border: 1px solid var(--lm-border); border-radius: 1rem; background: white; color: var(--lm-text); }
+.lm-auth-shell .lm-card { box-shadow: var(--lm-shadow); }
+.lm-btn-primary { background: var(--lm-primary); color: #172116; }
+.lm-btn-primary:hover:not(:disabled) { background: #a5eb45; }
+@media (max-height: 600px) {
+  .lm-app-shell-chat .lm-chat-section { overflow-y: auto; }
+  .lm-chat-section > div { min-height: 8rem; }
 }
