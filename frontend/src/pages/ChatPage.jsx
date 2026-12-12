@@ -7,7 +7,8 @@ import {
   useState,
 } from "react";
 
-import { Link } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
+import { createPortal } from "react-dom";
 
 import {
   AlertCircle,
@@ -134,7 +135,7 @@ function isRunning(turn) {
 function AssistantAvatar({ large = false }) {
   return (
     <div
-      className={`grid shrink-0 place-items-center bg-[#ff7300] text-black shadow-sm ${
+      className={`grid shrink-0 place-items-center bg-[#b8ff5d] text-black shadow-sm ${
         large
           ? "h-16 w-16 rounded-[22px]"
           : "h-9 w-9 rounded-xl"
@@ -644,7 +645,6 @@ function HistoryPanel({
   onSelect,
   onDelete,
   onRefresh,
-  onClose,
 }) {
   const [search, setSearch] = useState("");
 
@@ -661,7 +661,7 @@ function HistoryPanel({
   }, [sessions, search]);
 
   return (
-    <aside className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-[#09090b] text-white">
+    <div className="lm-sidebar-history text-white">
       <header className="border-b border-zinc-800 p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -672,21 +672,14 @@ function HistoryPanel({
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Hide conversation history"
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-          >
-            <PanelLeft className="h-4 w-4" />
-          </button>
+
         </div>
 
         <button
           type="button"
           disabled={disabled}
           onClick={onNew}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#ff7300] px-3 py-3 text-xs font-extrabold text-black transition-colors hover:bg-orange-400 disabled:opacity-50"
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#b8ff5d] px-3 py-3 text-xs font-extrabold text-black transition-colors hover:bg-orange-400 disabled:opacity-50"
         >
           <MessageSquarePlus className="h-4 w-4" />
           New conversation
@@ -708,7 +701,7 @@ function HistoryPanel({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="max-h-64 overflow-y-auto p-1">
         {loading ? (
           <div
             role="status"
@@ -741,6 +734,8 @@ function HistoryPanel({
                   <button
                     type="button"
                     disabled={disabled}
+                    aria-current={selected ? "true" : undefined}
+                    title={session.title || "Conversation"}
                     onClick={() =>
                       onSelect(session.session_id)
                     }
@@ -805,7 +800,7 @@ function HistoryPanel({
           Private account history
         </p>
       </footer>
-    </aside>
+    </div>
   );
 }
 
@@ -901,14 +896,20 @@ function DeleteDialog({
   );
 }
 
-function ChatWorkspace({ isAdmin }) {
+function ChatWorkspace({ isAdmin, owner }) {
+  const { conversationHost, rememberedConversation, closeNavigation, openConversationNavigation } = useOutletContext();
+  const followLatest = useRef(true);
   const [sessions, setSessions] = useState([]);
   const [documents, setDocuments] = useState([]);
 
   const [activeSession, setActiveSession] =
     useState(null);
 
-  const [activeId, setActiveId] = useState(null);
+  const [activeId, setActiveIdState] = useState(null);
+  function setActiveId(id) {
+    rememberedConversation.current = { owner, id };
+    setActiveIdState(id);
+  }
   const [selectedDocId, setSelectedDocId] =
     useState("");
 
@@ -916,8 +917,6 @@ function ChatWorkspace({ isAdmin }) {
   const [submittedQuestion, setSubmittedQuestion] =
     useState("");
 
-  const [historyOpen, setHistoryOpen] =
-    useState(true);
 
   const [historyLoading, setHistoryLoading] =
     useState(true);
@@ -1050,6 +1049,8 @@ function ChatWorkspace({ isAdmin }) {
 
     refreshHistory();
     refreshDocuments();
+    const remembered = rememberedConversation.current;
+    if (remembered?.owner === owner && remembered.id) selectSession(remembered.id);
 
     return () => {
       mounted.current = false;
@@ -1197,16 +1198,16 @@ function ChatWorkspace({ isAdmin }) {
   useEffect(() => {
     const container = scrollRef.current;
 
-    if (container) {
-      container.scrollTop =
-        container.scrollHeight;
+    if (container && followLatest.current) {
+      container.scrollTop = container.scrollHeight;
     }
-  }, [activeId, turns.length, sending]);
+  }, [activeId, turns.length, sending, activeSession]);
 
   async function selectSession(sessionId) {
     if (mutationLock.current) return;
 
     const version = ++selectionVersion.current;
+    followLatest.current = true;
 
     setActiveId(sessionId);
     setActiveSession(null);
@@ -1233,13 +1234,7 @@ function ChatWorkspace({ isAdmin }) {
         detail.document_id || ""
       );
 
-      if (
-        window.matchMedia(
-          "(max-width: 1023px)"
-        ).matches
-      ) {
-        setHistoryOpen(false);
-      }
+
     } catch (err) {
       if (
         mounted.current &&
@@ -1321,6 +1316,7 @@ function ChatWorkspace({ isAdmin }) {
     if (mutationLock.current) return;
 
     selectionVersion.current += 1;
+    followLatest.current = true;
 
     setActiveId(null);
     setActiveSession(null);
@@ -1331,13 +1327,7 @@ function ChatWorkspace({ isAdmin }) {
     setError("");
     setPollError("");
 
-    if (
-      window.matchMedia(
-        "(max-width: 1023px)"
-      ).matches
-    ) {
-      setHistoryOpen(false);
-    }
+
 
     composerRef.current?.focus();
   }
@@ -1522,22 +1512,7 @@ function ChatWorkspace({ isAdmin }) {
     Boolean(activeId && !activeSession);
 
   return (
-    <div className="space-y-4">
-      <header>
-        <p className="lm-eyebrow">
-          Evidence-grounded legal intelligence
-        </p>
-
-        <h1 className="lm-page-title mt-2">
-          LegalMind AI Chat
-        </h1>
-
-        <p className="lm-page-description">
-          Legal assistance and contract-specific
-          questions in a private workspace.
-        </p>
-      </header>
-
+    <div className="lm-chat-workspace">
       {(historyError || documentsError) && (
         <div
           role="alert"
@@ -1575,43 +1550,25 @@ function ChatWorkspace({ isAdmin }) {
         </div>
       )}
 
-      <div
-        className={`grid min-h-[640px] gap-4 lg:h-[calc(100dvh-220px)] ${
-          historyOpen
-            ? "lg:grid-cols-[270px_minmax(0,1fr)]"
-            : "grid-cols-1"
-        }`}
-      >
-        {historyOpen && (
-          <div className="h-[280px] min-h-0 lg:h-full">
-            <HistoryPanel
-              sessions={sessions}
-              activeId={activeId}
-              loading={historyLoading}
-              disabled={busy}
-              onNew={newConversation}
-              onSelect={selectSession}
-              onDelete={(session) => {
-                setDeleteError("");
-                setDeleteTarget(session);
-              }}
-              onRefresh={refreshHistory}
-              onClose={() =>
-                setHistoryOpen(false)
-              }
-            />
-          </div>
-        )}
-
-        <section className="flex min-h-[640px] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:min-h-0">
+      {conversationHost && createPortal(
+        <HistoryPanel
+          sessions={sessions}
+          activeId={activeId}
+          loading={historyLoading}
+          disabled={busy}
+          onNew={() => { closeNavigation(); newConversation(); }}
+          onSelect={(id) => { closeNavigation(); selectSession(id); }}
+          onDelete={(session) => { closeNavigation(); setDeleteError(""); setDeleteTarget(session); }}
+          onRefresh={refreshHistory}
+        />, conversationHost)}
+      <div className="lm-chat-body">
+        <section className="lm-chat-section">
           <header className="border-b border-slate-100 p-4 sm:p-5">
             <div className="flex items-center gap-3">
-              {!historyOpen && (
+              {!conversationHost && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setHistoryOpen(true)
-                  }
+                  onClick={openConversationNavigation}
                   aria-label="Show conversation history"
                   className="rounded-xl border border-slate-200 p-2.5 text-slate-600 hover:border-orange-200 hover:text-orange-500"
                 >
@@ -1716,7 +1673,8 @@ function ChatWorkspace({ isAdmin }) {
 
           <div
             ref={scrollRef}
-            className="min-h-[340px] flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-7"
+            onScroll={(event) => { const el = event.currentTarget; followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96; }}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-7"
           >
             <div className="mx-auto max-w-3xl space-y-7">
               {error && (
@@ -1883,7 +1841,7 @@ function ChatWorkspace({ isAdmin }) {
                         ? "Ask about the selected contract..."
                         : "Ask a legal question..."
                   }
-                  className="w-full resize-y bg-transparent px-2 py-2 text-sm leading-6 text-slate-800 outline-none placeholder:text-slate-400 disabled:opacity-60"
+                  className="max-h-32 w-full resize-y bg-transparent px-2 py-2 text-sm leading-6 text-slate-800 outline-none placeholder:text-slate-400 disabled:opacity-60"
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
@@ -2015,6 +1973,7 @@ export default function ChatPage() {
     <ChatWorkspace
       key={user.user_id || user.id || user.email}
       isAdmin={user.role === "admin"}
+      owner={user.user_id || user.id || user.email}
     />
   );
 }
