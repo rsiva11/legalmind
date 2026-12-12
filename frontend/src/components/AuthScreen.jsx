@@ -57,7 +57,7 @@ function Brand() {
 
       <div>
         <div className="text-2xl font-black tracking-tight">
-          Legal<span className="text-[#b8ff5d]">Mind</span>
+          Legal<span className="lm-brand-accent">Mind</span>
         </div>
 
         <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.2em] opacity-60">
