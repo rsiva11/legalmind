@@ -65,9 +65,9 @@ class InMemoryTraceBuffer(SpanExporter):
                 logger.warning("Workload metric aggregation failed: %s", type(exc).__name__)
         return SpanExportResult.SUCCESS
 
-    def list_traces(self, limit: int = 30) -> list[dict]:
+    def list_traces(self, limit: int = 30, *, start_ns: int | None = None, end_ns: int | None = None) -> list[dict]:
         by_trace: dict[str, list[dict]] = {}
-        for span in self._spans:
+        for span in tuple(self._spans):
             by_trace.setdefault(span["trace_id"], []).append(span)
 
         summaries: list[dict] = []
@@ -75,6 +75,10 @@ class InMemoryTraceBuffer(SpanExporter):
             group.sort(key=lambda x: x["start_ns"])
             root = next((g for g in group if g["parent_span_id"] is None), group[0])
             min_start = min(g["start_ns"] for g in group)
+            if start_ns is not None and min_start < start_ns:
+                continue
+            if end_ns is not None and min_start >= end_ns:
+                continue
             max_end = max(g["end_ns"] for g in group)
             has_error = any(g["status"] == "ERROR" for g in group)
             summaries.append(
