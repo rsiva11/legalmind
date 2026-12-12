@@ -1,3 +1,5 @@
+import TimeRangeFilter from "../components/TimeRangeFilter";
+import { DEFAULT_TIME_RANGE, timeRangeParams, timeRangeBounds } from "../utils/timeRange";
 
 import {
   useCallback,
@@ -35,6 +37,7 @@ import { useAuth } from "../context/AuthContext";
 const PAGE_SIZE = 15;
 
 const DEFAULT_FILTERS = {
+  range: DEFAULT_TIME_RANGE,
   action: "",
   resourceId: "",
   limit: "50",
@@ -74,7 +77,7 @@ function validTraceId(value) {
 }
 
 async function fetchAuditEvents(filters) {
-  const params = new URLSearchParams();
+  const params = timeRangeParams(filters.range);
 
   const action = filters.action.trim();
   const resourceId = filters.resourceId.trim();
@@ -635,6 +638,7 @@ function AuditWorkspace() {
       action: draft.action.trim(),
       resourceId: draft.resourceId.trim(),
       limit: draft.limit,
+      range: applied.range,
     };
 
     setApplied(next);
@@ -643,9 +647,17 @@ function AuditWorkspace() {
   }
 
   function resetFilters() {
-    const next = { ...DEFAULT_FILTERS };
+    const next = { ...DEFAULT_FILTERS, range: applied.range };
 
     setDraft(next);
+    setApplied(next);
+    resetLocalFilters();
+    load(next);
+  }
+
+  function changeRange(range) {
+    const next = { ...applied, range };
+    setDraft(previous => ({ ...previous, range }));
     setApplied(next);
     resetLocalFilters();
     load(next);
@@ -675,6 +687,8 @@ function AuditWorkspace() {
           </p>
         </div>
 
+        <div className="flex flex-wrap items-center gap-3">
+        <TimeRangeFilter value={applied.range} onChange={changeRange} />
         <button
           type="button"
           disabled={loading}
@@ -689,9 +703,11 @@ function AuditWorkspace() {
 
           Refresh records
         </button>
+        </div>
       </header>
+      <p className="text-xs text-slate-600">The server applies the selected UTC window before the record limit. Summary counts, search and local pagination describe only the loaded records, not the complete period.</p>
 
-      <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#09090b] p-6 text-white sm:p-8">
+      <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#142019] p-6 text-white sm:p-8">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-20 -top-20 -z-10 h-80 w-80 rounded-full bg-orange-500/15 blur-[100px]"
@@ -733,7 +749,7 @@ function AuditWorkspace() {
           value={stats?.count}
           description="Current backend sample"
           icon={History}
-          color="#ff7300"
+          color="#b8ff5d"
         />
 
         <AuditMetric
