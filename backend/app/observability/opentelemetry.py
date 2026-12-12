@@ -19,6 +19,7 @@ from opentelemetry.sdk.metrics.export import (
 )
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from app.observability.jaeger_client import safe_operation_name
 from opentelemetry.sdk.trace.export import (
     BatchSpanProcessor,
     ConsoleSpanExporter,
@@ -37,6 +38,8 @@ class InMemoryTraceBuffer(SpanExporter):
         self._spans: deque[dict] = deque(maxlen=maxlen)
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        from app.observability.workload_metrics import record_completed_span
+
         for s in spans:
             ctx = s.context
             if not ctx:
@@ -48,7 +51,7 @@ class InMemoryTraceBuffer(SpanExporter):
                     "trace_id": format(ctx.trace_id, "032x"),
                     "span_id": format(ctx.span_id, "016x"),
                     "parent_span_id": format(s.parent.span_id, "016x") if s.parent else None,
-                    "name": s.name,
+                    "name": safe_operation_name(s.name, dict(s.attributes or {})),
                     "start_ns": start_ns,
                     "end_ns": end_ns,
                     "duration_ms": round(max(0, end_ns - start_ns) / 1_000_000, 2),
@@ -56,6 +59,10 @@ class InMemoryTraceBuffer(SpanExporter):
                     "attributes": dict(s.attributes) if s.attributes else {},
                 }
             )
+            try:
+                record_completed_span(s)
+            except Exception as exc:
+                logger.warning("Workload metric aggregation failed: %s", type(exc).__name__)
         return SpanExportResult.SUCCESS
 
     def list_traces(self, limit: int = 30) -> list[dict]:
