@@ -17,6 +17,43 @@ TRACE_ID_PATTERN = re.compile(
 SAFE_IDENTIFIER = re.compile(
     r"^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$"
 )
+SAFE_ROUTE = re.compile(r"^/[A-Za-z0-9_./{}:-]{0,159}$")
+HTTP_NAME = re.compile(
+    r"^(?:(?:HTTP|FastAPI)\s+)?"
+    r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE)"
+    r"(?:\s+.*)?$",
+    re.IGNORECASE,
+)
+
+
+def _safe_route(value: Any) -> str | None:
+    """Accept framework route templates, never unsanitized request URLs."""
+    if isinstance(value, str) and SAFE_ROUTE.fullmatch(value):
+        return value
+    return None
+
+
+def safe_operation_name(
+    value: Any,
+    tags: dict[str, Any] | None = None,
+) -> str:
+    """Preserve low-cardinality operation names without exposing URL parameters."""
+    if isinstance(value, str):
+        raw = value.strip()
+        if SAFE_IDENTIFIER.fullmatch(raw):
+            return raw
+        match = HTTP_NAME.fullmatch(raw)
+        if match:
+            method = match.group(1).upper()
+            route = _safe_route((tags or {}).get("http.route"))
+            return f"HTTP {method} {route}" if route else f"HTTP {method}"
+    method = (tags or {}).get("http.request.method") or (tags or {}).get("http.method")
+    if isinstance(method, str) and method.upper() in {
+        "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"
+    }:
+        route = _safe_route((tags or {}).get("http.route"))
+        return f"HTTP {method.upper()} {route}" if route else f"HTTP {method.upper()}"
+    return "operation.unnamed"
 
 
 SAFE_ATTRIBUTES = frozenset({
@@ -75,6 +112,12 @@ SAFE_ATTRIBUTES = frozenset({
     "http.status_code",
 
     "check.source",
+    "http.route",
+    "job.status",
+    "job.queue_wait_ms",
+    "job.execution_ms",
+    "job.end_to_end_ms",
+    "job.terminal_persistence_ms",
 })
 
 
@@ -136,7 +179,7 @@ def _attributes(
         if key not in SAFE_ATTRIBUTES:
             continue
 
-        sanitized = _safe_value(value)
+        sanitized = _safe_route(value) if key == "http.route" else _safe_value(value)
 
         if sanitized is not None:
             result[key] = sanitized
@@ -353,8 +396,8 @@ class JaegerTraceClient:
 
                 "parent_span_id": parent_id,
 
-                "name": _safe_identifier(
-                    span.get("operationName")
+                "name": safe_operation_name(
+                    span.get("operationName"), tags
                 ),
 
                 "service_name": _safe_identifier(

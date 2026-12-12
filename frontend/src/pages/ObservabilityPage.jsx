@@ -71,6 +71,19 @@ const METRICS = [
   ["verification_failures", "Verification failures", Fingerprint, "#d97706"],
   ["verification_failure_rate", "Verification failure rate", ShieldCheck, "#d97706", "rate"],
   ["low_retrieval_rate", "Low retrieval rate", Database, "#d97706", "rate"],
+  ["job_runs", "Workflows executed", Workflow, "#ff7300"],
+  ["job_completions", "Completed jobs", CheckCircle2, "#059669"],
+  ["job_failures", "Failed jobs", XCircle, "#ef4444"],
+  ["job_timeouts", "Timed-out jobs", Clock3, "#d97706"],
+  ["job_success_rate", "Job success rate", Gauge, "#059669", "rate"],
+  ["job_avg_queue_ms", "Average queue wait", Timer, "#0ea5e9", "duration"],
+  ["job_avg_execution_ms", "Average job execution", Timer, "#0ea5e9", "duration"],
+  ["job_p95_execution_ms", "P95 job execution", Gauge, "#8b5cf6", "duration"],
+  ["job_avg_end_to_end_ms", "Average end-to-end time", Clock3, "#0ea5e9", "duration"],
+  ["workflow_runs", "Workflow spans", Network, "#ff7300"],
+  ["telemetry_named_spans", "Named trace spans", GitBranch, "#059669"],
+  ["telemetry_unnamed_spans", "Unnamed trace spans", AlertTriangle, "#d97706"],
+  ["telemetry_span_name_rate", "Trace naming coverage", Gauge, "#059669", "rate"],
 ];
 
 function pretty(value) {
