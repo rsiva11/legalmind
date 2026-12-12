@@ -125,7 +125,7 @@ function NavigationGroup({
           <NavLink
             to={to}
             end={to === "/"}
-            onClick={onNavigate}
+            onClick={() => { if (to === "/chat" && collapsed) onNavigate(to); else onNavigate(); }}
             title={collapsed ? label : undefined}
             aria-label={label}
             aria-expanded={to === "/chat" ? Boolean(conversationSlot) : undefined}
@@ -343,8 +343,9 @@ export default function Layout() {
     };
   }, []);
 
-  function closeNavigation() {
+  function closeNavigation(to) {
     setMobileOpen(false);
+    if (to === "/chat") setCollapsed(false);
   }
 
   async function copyTrace() {
