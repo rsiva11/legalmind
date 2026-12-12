@@ -15,6 +15,7 @@ from app.observability.monitoring import (
     get_runtime_stats,
 )
 from app.observability.tracing import get_current_trace_id
+from app.observability.workload_metrics import workload_metrics_snapshot
 
 
 class MonitoringService:
@@ -51,6 +52,7 @@ class MonitoringService:
             "low_retrieval_rate": round(
                 stats.low_retrieval_rate, 4,
             ),
+            **workload_metrics_snapshot(),
         }
 
         if include_trace_id:
