@@ -43,11 +43,13 @@ WITHHELD_DETAIL = (
 
 @dataclass(frozen=True)
 class VerifiedEvaluation:
-    """Recomputed reports and their evidence projection."""
 
     projection: VerifiedProjection
+
     compliance: ComplianceReport | None
+
     risk: RiskReport | None
+
     changed_finding_ids: tuple[str, ...]
 
 
@@ -55,7 +57,9 @@ def _validate_rules(
     rules,
     category: str,
 ) -> None:
+
     if not rules:
+
         raise ValueError(
             f"No {category} rules supplied"
         )
@@ -66,6 +70,7 @@ def _validate_rules(
     ]
 
     if len(identifiers) != len(set(identifiers)):
+
         raise ValueError(
             f"Duplicate {category} rule identifiers"
         )
@@ -77,7 +82,9 @@ def _validate_report(
     rules,
     category: str,
 ) -> None:
+
     if report.document_id != document_id:
+
         raise ValueError(
             f"{category} report document mismatch"
         )
@@ -93,22 +100,54 @@ def _validate_report(
     ]
 
     if len(actual_ids) != len(set(actual_ids)):
+
         raise ValueError(
             f"Duplicate {category} finding identifiers"
         )
 
     if set(actual_ids) != expected_ids:
+
         raise ValueError(
             f"{category} report rule coverage mismatch"
         )
 
     if report.rules_evaluated != len(rules):
+
         raise ValueError(
             f"{category} report rule count mismatch"
         )
 
 
-def _base_data(finding) -> dict:
+def _validate_evaluated(
+    findings,
+    rules,
+    category: str,
+) -> None:
+
+    actual = [
+        finding.rule_id
+        for finding in findings
+    ]
+
+    expected = {
+        rule.id
+        for rule in rules
+    }
+
+    if (
+        len(actual) != len(expected)
+        or set(actual) != expected
+    ):
+
+        raise RuntimeError(
+            f"Incomplete {category} rule recomputation"
+        )
+
+
+def _base_data(
+    finding,
+) -> dict:
+
     return finding.model_dump(
         exclude={
             "explanation",
@@ -130,6 +169,7 @@ def _affected_by_verification(
     )
 
     if rule.check == "clause_present":
+
         return any(
             clause.clause_type == rule.clause_type
             and f"clause:{index}" in excluded
@@ -139,7 +179,11 @@ def _affected_by_verification(
         )
 
     if rule.field is not None:
-        return f"fact:{rule.field}" in excluded
+
+        return (
+            f"fact:{rule.field}"
+            in excluded
+        )
 
     return False
 
@@ -149,11 +193,17 @@ def _recompute_compliance(
     projection: VerifiedProjection,
     original: ComplianceReport,
     rules: list[ComplianceRule],
-) -> tuple[ComplianceReport, list[str]]:
+) -> tuple[
+    ComplianceReport,
+    list[str],
+]:
 
     analysis = projection.analysis
 
-    _validate_rules(rules, "compliance")
+    _validate_rules(
+        rules,
+        "compliance",
+    )
 
     _validate_report(
         original,
@@ -177,12 +227,25 @@ def _recompute_compliance(
         rules,
     )
 
+    _validate_evaluated(
+        evaluated,
+        rules,
+        "compliance",
+    )
+
     reviewed: list[ReviewedFinding] = []
+
     changed: list[str] = []
 
     for finding in evaluated:
-        old = previous[finding.rule_id]
-        rule = rule_by_id[finding.rule_id]
+
+        old = previous[
+            finding.rule_id
+        ]
+
+        rule = rule_by_id[
+            finding.rule_id
+        ]
 
         affected = _affected_by_verification(
             rule,
@@ -190,13 +253,21 @@ def _recompute_compliance(
             projection,
         )
 
-        data = finding.model_dump(mode="python")
+        data = finding.model_dump(
+            mode="python"
+        )
 
-        if affected and not (
+        retained_clause_support = (
             rule.check == "clause_present"
             and finding.status == "compliant"
-            and finding.evidence
+            and bool(finding.evidence)
+        )
+
+        if (
+            affected
+            and not retained_clause_support
         ):
+
             data.update(
                 status="needs_review",
                 detail=WITHHELD_DETAIL,
@@ -209,6 +280,7 @@ def _recompute_compliance(
         )
 
         if not unchanged:
+
             changed.append(
                 f"compliance:{finding.rule_id}"
             )
@@ -223,7 +295,10 @@ def _recompute_compliance(
             "not_found",
             "needs_review",
         }:
-            action = UNCONFIRMED_COMPLIANCE_ACTION
+
+            action = (
+                UNCONFIRMED_COMPLIANCE_ACTION
+            )
 
         reviewed.append(
             ReviewedFinding(
@@ -249,7 +324,10 @@ def _recompute_compliance(
         rules_evaluated=len(rules),
     )
 
-    return report, changed
+    return (
+        report,
+        changed,
+    )
 
 
 def _recompute_risk(
@@ -257,11 +335,17 @@ def _recompute_risk(
     projection: VerifiedProjection,
     original: RiskReport,
     rules: list[RiskRule],
-) -> tuple[RiskReport, list[str]]:
+) -> tuple[
+    RiskReport,
+    list[str],
+]:
 
     analysis = projection.analysis
 
-    _validate_rules(rules, "risk")
+    _validate_rules(
+        rules,
+        "risk",
+    )
 
     _validate_report(
         original,
@@ -285,12 +369,25 @@ def _recompute_risk(
         rules,
     )
 
+    _validate_evaluated(
+        evaluated,
+        rules,
+        "risk",
+    )
+
     reviewed: list[ReviewedRisk] = []
+
     changed: list[str] = []
 
     for finding in evaluated:
-        old = previous[finding.rule_id]
-        rule = rule_by_id[finding.rule_id]
+
+        old = previous[
+            finding.rule_id
+        ]
+
+        rule = rule_by_id[
+            finding.rule_id
+        ]
 
         affected = _affected_by_verification(
             rule,
@@ -298,13 +395,21 @@ def _recompute_risk(
             projection,
         )
 
-        data = finding.model_dump(mode="python")
+        data = finding.model_dump(
+            mode="python"
+        )
 
-        if affected and not (
+        retained_clause_support = (
             rule.check == "clause_present"
             and finding.outcome == "not_triggered"
-            and finding.evidence
+            and bool(finding.evidence)
+        )
+
+        if (
+            affected
+            and not retained_clause_support
         ):
+
             data.update(
                 outcome="needs_review",
                 points=0,
@@ -318,6 +423,7 @@ def _recompute_risk(
         )
 
         if not unchanged:
+
             changed.append(
                 f"risk:{finding.rule_id}"
             )
@@ -332,7 +438,10 @@ def _recompute_risk(
             "unassessed",
             "needs_review",
         }:
-            action = UNCONFIRMED_RISK_ACTION
+
+            action = (
+                UNCONFIRMED_RISK_ACTION
+            )
 
         reviewed.append(
             ReviewedRisk(
@@ -346,21 +455,42 @@ def _recompute_risk(
             )
         )
 
-    score = score_risks(reviewed)
+    score = score_risks(
+        reviewed
+    )
 
     report = RiskReport(
         document_id=analysis.document_id,
+
         findings=reviewed,
+
         score=score,
+
+        # Preserve candidate positions because verification
+        # IDs reference original candidate indexes.
         candidates=[
-            candidate.model_copy(deep=True)
+            candidate.model_copy(
+                deep=True
+            )
             for candidate in original.candidates
         ],
-        candidates_dropped=original.candidates_dropped,
+
+        candidates_dropped=(
+            original.candidates_dropped
+        ),
+
         rules_evaluated=len(rules),
+
+        # Preserve advisory discovery execution metadata.
+        candidate_discovery_status=(
+            original.candidate_discovery_status
+        ),
     )
 
-    return report, changed
+    return (
+        report,
+        changed,
+    )
 
 
 def recompute_verified_reports(
@@ -372,11 +502,13 @@ def recompute_verified_reports(
     compliance_rules: list[ComplianceRule] | None = None,
     risk_rules: list[RiskRule] | None = None,
 ) -> VerifiedEvaluation:
-    """Recompute reports without trusting excluded evidence.
+    """Recompute governed rule results using retained evidence."""
 
-    Original governed rules must be supplied by the
-    caller. Original reports are not mutated.
-    """
+    if analysis.document_id != verification.document_id:
+
+        raise ValueError(
+            "Verified recomputation document mismatch"
+        )
 
     projection = project_verified_analysis(
         analysis,
@@ -389,40 +521,54 @@ def recompute_verified_reports(
     changed: list[str] = []
 
     if compliance is not None:
+
         if compliance_rules is None:
+
             raise ValueError(
                 "Original compliance rules are required"
             )
 
-        compliance_result, compliance_changes = (
-            _recompute_compliance(
-                analysis,
-                projection,
-                compliance,
-                compliance_rules,
-            )
+        (
+            compliance_result,
+            compliance_changes,
+        ) = _recompute_compliance(
+            analysis,
+            projection,
+            compliance,
+            compliance_rules,
         )
 
-        changed.extend(compliance_changes)
+        changed.extend(
+            compliance_changes
+        )
 
     if risk is not None:
+
         if risk_rules is None:
+
             raise ValueError(
                 "Original risk rules are required"
             )
 
-        risk_result, risk_changes = _recompute_risk(
+        (
+            risk_result,
+            risk_changes,
+        ) = _recompute_risk(
             analysis,
             projection,
             risk,
             risk_rules,
         )
 
-        changed.extend(risk_changes)
+        changed.extend(
+            risk_changes
+        )
 
     return VerifiedEvaluation(
         projection=projection,
         compliance=compliance_result,
         risk=risk_result,
-        changed_finding_ids=tuple(changed),
+        changed_finding_ids=tuple(
+            dict.fromkeys(changed)
+        ),
     )
