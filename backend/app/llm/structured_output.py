@@ -9,7 +9,7 @@ import re
 import time
 
 from functools import lru_cache
-from typing import TypeVar
+from typing import TypeVar, get_args
 
 from pydantic import BaseModel, ValidationError
 
@@ -41,6 +41,9 @@ _OUTPUT_GROWTH_FACTOR = 1.5
 
 _OUTPUT_MAX_ATTEMPTS = 3
 
+# Retain compatibility with existing imports.
+OUTPUT_MAX_ATTEMPTS = _OUTPUT_MAX_ATTEMPTS
+
 
 _FENCE_PATTERN = re.compile(
     r"^```(?:json)?\s*|\s*```$",
@@ -53,42 +56,36 @@ _SAFE_LOCATION_PATTERN = re.compile(
 )
 
 
-_SCHEMA_MAP_FIELDS = frozenset(
-    {
-        "$defs",
-        "definitions",
-        "properties",
-        "patternProperties",
-        "dependentSchemas",
-    }
-)
+_SCHEMA_MAP_FIELDS = frozenset({
+    "$defs",
+    "definitions",
+    "properties",
+    "patternProperties",
+    "dependentSchemas",
+})
 
 
-_SCHEMA_CHILD_FIELDS = frozenset(
-    {
-        "items",
-        "additionalProperties",
-        "unevaluatedProperties",
-        "unevaluatedItems",
-        "contains",
-        "not",
-        "if",
-        "then",
-        "else",
-        "propertyNames",
-        "contentSchema",
-    }
-)
+_SCHEMA_CHILD_FIELDS = frozenset({
+    "items",
+    "additionalProperties",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+    "contains",
+    "not",
+    "if",
+    "then",
+    "else",
+    "propertyNames",
+    "contentSchema",
+})
 
 
-_SCHEMA_LIST_FIELDS = frozenset(
-    {
-        "anyOf",
-        "allOf",
-        "oneOf",
-        "prefixItems",
-    }
-)
+_SCHEMA_LIST_FIELDS = frozenset({
+    "anyOf",
+    "allOf",
+    "oneOf",
+    "prefixItems",
+})
 
 
 class StructuredOutputError(Exception):
@@ -147,7 +144,7 @@ def _reject_nonfinite(
 def _extract_json(
     text: str,
 ) -> dict:
-    """Parse a complete JSON object without fabricating content."""
+    """Parse complete JSON without fabricating content."""
 
     if not isinstance(text, str):
 
@@ -203,7 +200,6 @@ def _compact_schema(
     for key, value in node.items():
 
         if key == "title":
-
             continue
 
         if (
@@ -252,7 +248,7 @@ def _compact_schema(
 def _schema_json(
     schema: type[BaseModel],
 ) -> str:
-    """Cache compact schema definitions by Pydantic model."""
+    """Cache compact schema definitions by model identity."""
 
     compact = _compact_schema(
         schema.model_json_schema()
@@ -270,13 +266,14 @@ def _with_schema_instruction(
     messages: list[dict[str, str]],
     schema: type[BaseModel],
 ) -> list[dict[str, str]]:
-    """Attach output constraints without mutating messages."""
+    """Attach output constraints without mutating input messages."""
 
     instruction = (
         "Return one complete JSON object matching "
-        "the following schema. All constraints are "
-        "mandatory. Use compact JSON without markdown "
-        "or unnecessary formatting.\n"
+        "the following schema. All constraints are mandatory. "
+        "Use compact JSON without markdown or unnecessary formatting. "
+        "Before returning the object, verify all enum values, "
+        "required fields, string lengths and array lengths.\n"
         + _schema_json(schema)
     )
 
@@ -311,7 +308,7 @@ def _with_schema_instruction(
 def _validation_errors(
     exc: Exception,
 ) -> list[dict]:
-    """Extract bounded validation metadata."""
+    """Extract bounded validation diagnostics."""
 
     if not isinstance(
         exc,
@@ -330,7 +327,7 @@ def _validation_errors(
 def _safe_location(
     location: tuple,
 ) -> str:
-    """Sanitize validation paths used in correction prompts."""
+    """Sanitize validation paths used in logs and prompts."""
 
     parts = []
 
@@ -366,6 +363,7 @@ def _safe_location(
 def _error_locations(
     exc: Exception,
 ) -> str:
+    """Return sanitized validation-error locations."""
 
     errors = _validation_errors(
         exc
@@ -389,10 +387,28 @@ def _error_locations(
     )
 
 
+@lru_cache(maxsize=1)
+def _allowed_clause_types_json() -> str:
+    """Resolve permitted categories from the contract schema."""
+
+    from app.agents.contract.schemas import ClauseType
+
+    return json.dumps(
+        list(get_args(ClauseType)),
+        separators=(",", ":"),
+    )
+
+
 def _correction_instruction(
     exc: Exception,
+    schema: type[BaseModel] | None = None,
 ) -> str:
-    """Generate concise schema-specific correction instructions."""
+    """Generate explicit schema-specific recovery instructions.
+
+    Validation errors are never repaired by silently truncating
+    contractual statements, changing evidence quotations or
+    assigning arbitrary clause categories.
+    """
 
     if not isinstance(
         exc,
@@ -401,21 +417,38 @@ def _correction_instruction(
 
         return (
             "The previous reply contained invalid JSON. "
-            "Return one complete schema-valid JSON object. "
-            "Preserve all material supported information."
+            "Return exactly one complete schema-valid JSON object. "
+            "Use valid JSON syntax and compact formatting. "
+            "Preserve all materially supported information. "
+            "Recheck every field against the supplied schema."
         )
 
-    corrections = []
+    is_contract_schema = bool(
+        schema is not None
+        and schema.__module__.startswith(
+            "app.agents.contract."
+        )
+    )
+
+    corrections: list[str] = []
 
     for error in _validation_errors(exc):
 
+        location_parts = error["loc"]
+
         location = _safe_location(
-            error["loc"]
+            location_parts
         )
 
         error_type = error["type"]
 
         context = error.get("ctx") or {}
+
+        field_name = (
+            location_parts[-1]
+            if location_parts
+            else None
+        )
 
         if error_type in {
             "string_too_long",
@@ -450,8 +483,8 @@ def _correction_instruction(
             if isinstance(limit, int):
 
                 instruction = (
-                    f"{constraint} "
-                    f"{limit} {unit}"
+                    f"respect the {constraint} "
+                    f"of {limit} {unit}"
                 )
 
             else:
@@ -461,33 +494,138 @@ def _correction_instruction(
                     "schema length"
                 )
 
+            if (
+                is_contract_schema
+                and error_type == "string_too_long"
+                and field_name == "summary"
+            ):
+
+                instruction += (
+                    ". Rewrite the clause summary concisely "
+                    "while preserving its material contractual "
+                    "effect, conditions, exceptions and limits. "
+                    "Do not mechanically truncate the statement"
+                )
+
+            elif (
+                is_contract_schema
+                and field_name == "quote"
+            ):
+
+                instruction += (
+                    ". Select an exact contiguous passage "
+                    "from the original evidence that satisfies "
+                    "the length constraint. Never paraphrase "
+                    "or reconstruct the quotation"
+                )
+
         elif error_type == "missing":
 
             instruction = (
-                "required field is missing"
+                "required field is missing. Supply a supported "
+                "value or use null only where permitted"
             )
 
         elif error_type == "literal_error":
 
+            if (
+                is_contract_schema
+                and field_name == "clause_type"
+            ):
+
+                instruction = (
+                    "use exactly one of these permitted "
+                    f"clause types: {_allowed_clause_types_json()}. "
+                    "Do not invent or rename categories. "
+                    "Choose a category only when the supplied "
+                    "evidence genuinely supports it"
+                )
+
+            else:
+
+                expected = context.get(
+                    "expected"
+                )
+
+                if (
+                    isinstance(expected, str)
+                    and 0 < len(expected) <= 500
+                ):
+
+                    instruction = (
+                        f"use exactly one permitted value: "
+                        f"{expected}"
+                    )
+
+                else:
+
+                    instruction = (
+                        "use an exact value permitted "
+                        "by the schema"
+                    )
+
+        elif error_type == "string_pattern_mismatch":
+
+            if (
+                is_contract_schema
+                and field_name == "label"
+            ):
+
+                instruction = (
+                    "use an exact evidence label from the "
+                    "supplied document, such as E1. "
+                    "Do not invent or renumber evidence labels"
+                )
+
+            else:
+
+                instruction = (
+                    "use a value matching the schema pattern"
+                )
+
+        elif error_type in {
+            "list_type",
+            "dict_type",
+            "model_type",
+            "string_type",
+            "int_type",
+            "float_type",
+            "bool_type",
+        }:
+
             instruction = (
-                "use an allowed schema value"
+                "use the exact JSON data type "
+                "required by the schema"
             )
 
         else:
 
             instruction = (
-                f"correct {error_type}"
+                f"correct the schema violation: {error_type}"
             )
 
         corrections.append(
             f"{location}: {instruction}."
         )
 
+    contract_instruction = (
+        "Do not invent clause categories or modify "
+        "evidence quotations. "
+        if is_contract_schema
+        else ""
+    )
+
     return (
-        "Correct the following schema errors:\n"
+        "The previous response failed schema validation.\n"
+        "Regenerate one complete JSON object.\n"
+        "Correct every constraint violation below:\n"
         + "\n".join(corrections)
-        + "\nPreserve supported information and "
-        "return one complete JSON object."
+        + "\nRecheck all fields against the original schema, "
+        "not only the reported invalid fields. "
+        "Preserve all materially supported findings. "
+        + contract_instruction
+        + "Do not introduce new schema violations. "
+        "Return only the complete valid JSON object."
     )
 
 
@@ -502,8 +640,6 @@ def _contract_constraints(
 
         return ""
 
-    # Local import avoids introducing an unnecessary
-    # dependency during module initialization.
     from app.agents.contract.schemas import (
         MIN_QUOTE_LENGTH,
         TARGET_QUOTE_LENGTH,
@@ -511,7 +647,7 @@ def _contract_constraints(
         MAX_EVIDENCE_REFS,
     )
 
-    return (
+    constraints = (
         " Evidence quotations must be exact contiguous "
         "passages from their referenced evidence. "
         f"Use {MIN_QUOTE_LENGTH}-{MAX_QUOTE_LENGTH} "
@@ -525,11 +661,29 @@ def _contract_constraints(
         "truncate supporting quotations."
     )
 
+    # Apply clause-specific constraints only to schemas
+    # that contain the clauses field.
+    if "clauses" in schema.model_fields:
+
+        constraints += (
+            " Return at most 20 clauses. "
+            "Each clause summary must be at most "
+            "500 characters. Prefer 100-250 characters "
+            "when sufficient to preserve material meaning. "
+            "Every clause_type must be one of: "
+            + _allowed_clause_types_json()
+            + ". Never invent or rename categories. "
+            "Recheck every clause summary and category "
+            "before returning the JSON object."
+        )
+
+    return constraints
+
 
 def _estimate_prompt_tokens(
     messages: list[dict[str, str]],
 ) -> int:
-    """Match the provider client's reservation estimator."""
+    """Match the Groq client's reservation estimator."""
 
     return sum(
         estimate_tokens(
@@ -542,12 +696,11 @@ def _estimate_prompt_tokens(
 def _available_output_capacity(
     messages: list[dict[str, str]],
 ) -> int | None:
-    """Resolve output capacity from active token constraints.
+    """Resolve estimated output capacity from active constraints.
 
     This is a preflight estimate, not a reservation.
-
-    The request-wide token manager and provider limiter
-    remain authoritative during actual execution.
+    Actual admission remains controlled by the request
+    token manager and provider rate limiter.
     """
 
     estimated_prompt = _estimate_prompt_tokens(
@@ -595,7 +748,10 @@ def _resolve_output_limit(
 
     if current is None:
 
-        current = get_settings().llm_max_tokens
+        current = (
+            get_settings()
+            .llm_max_tokens
+        )
 
     if (
         isinstance(current, bool)
@@ -604,8 +760,8 @@ def _resolve_output_limit(
     ):
 
         raise ValueError(
-            "Output token limit must be a "
-            "positive integer"
+            "Output token limit must be "
+            "a positive integer"
         )
 
     return current
@@ -615,7 +771,7 @@ def _increase_output_limit(
     chat_kwargs: dict,
     messages: list[dict[str, str]] | None = None,
 ) -> dict:
-    """Increase a truncated output budget within safe capacity."""
+    """Increase a truncated output allocation safely."""
 
     current = _resolve_output_limit(
         chat_kwargs
@@ -630,18 +786,13 @@ def _increase_output_limit(
     )
 
     capacity = (
-        _available_output_capacity(
-            messages
-        )
+        _available_output_capacity(messages)
         if messages is not None
         else None
     )
 
     next_limit = (
-        min(
-            desired,
-            capacity,
-        )
+        min(desired, capacity)
         if capacity is not None
         else desired
     )
@@ -688,7 +839,8 @@ def _build_truncation_retry(
                 "Return one complete JSON object. "
                 "Use concise values and compact JSON. "
                 "Preserve material findings, conditions, "
-                "exceptions and supporting evidence."
+                "exceptions and supporting evidence. "
+                "Verify every field against the original schema."
                 + contract_rules
             ),
         },
@@ -740,8 +892,9 @@ async def chat_structured(
 
     Guarantees:
     - Returned objects pass Pydantic validation.
+    - Invalid JSON is never silently fabricated or repaired.
     - Truncated and filtered replies are rejected.
-    - Correction attempts are explicitly bounded.
+    - Correction attempts remain explicitly bounded.
     - Output expansion respects estimated token capacity.
     - Provider and request-budget failures propagate.
     - Cancellation is never suppressed.
@@ -810,6 +963,7 @@ async def chat_structured(
             result.latency_ms
         )
 
+        # Never accept provider-filtered output.
         if result.finish_reason == "content_filter":
 
             logger.warning(
@@ -823,6 +977,8 @@ async def chat_structured(
                 "Provider filtered structured output"
             )
 
+        # Recover from incomplete generation by expanding
+        # the output reservation within available capacity.
         if result.finish_reason == "length":
 
             logger.warning(
@@ -847,11 +1003,9 @@ async def chat_structured(
                 contract_rules,
             )
 
-            request_kwargs = (
-                _increase_output_limit(
-                    request_kwargs,
-                    convo,
-                )
+            request_kwargs = _increase_output_limit(
+                request_kwargs,
+                convo,
             )
 
             continue
@@ -900,8 +1054,14 @@ async def chat_structured(
                     f"after {max_attempts} attempts"
                 ) from None
 
+            # Use schema-aware correction instructions.
+            # In particular, invalid contractual enum values
+            # receive the exact allowed ClauseType values.
             correction = (
-                _correction_instruction(exc)
+                _correction_instruction(
+                    exc,
+                    schema,
+                )
                 + contract_rules
             )
 
@@ -911,9 +1071,6 @@ async def chat_structured(
                 correction=correction,
             )
 
-            # If including previous output would cause
-            # the next call to exceed estimated capacity,
-            # remove it and retain only the correction.
             capacity = _available_output_capacity(
                 convo
             )
@@ -922,6 +1079,8 @@ async def chat_structured(
                 request_kwargs
             )
 
+            # Remove previous model output when it would
+            # exceed the available token capacity.
             if (
                 capacity is not None
                 and capacity < output_limit
@@ -934,6 +1093,16 @@ async def chat_structured(
                         "content": correction,
                     },
                 ]
+
+            logger.info(
+                "Structured-output recovery scheduled: "
+                "schema=%s next_attempt=%d/%d "
+                "output_limit=%d",
+                schema.__name__,
+                attempt + 1,
+                max_attempts,
+                output_limit,
+            )
 
             continue
 
@@ -955,6 +1124,6 @@ async def chat_structured(
         return validated
 
     raise StructuredOutputError(
-        f"No valid output after "
-        f"{max_attempts} attempts"
+        f"No valid {schema.__name__} output "
+        f"after {max_attempts} attempts"
     )

@@ -1,10 +1,11 @@
 
-"""Background workflow execution with atomic job admission."""
+"""Reliable background workflow execution and job lifecycle."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 
 from collections.abc import Awaitable, Callable
@@ -13,6 +14,12 @@ from typing import Any, Literal, Protocol
 
 from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel, Field
+from pymongo.errors import (
+    AutoReconnect,
+    ConnectionFailure,
+    NetworkTimeout,
+    ServerSelectionTimeoutError,
+)
 
 from app.config import get_settings
 from app.observability.tracing import (
@@ -37,6 +44,25 @@ JobStatus = Literal[
     "failed",
     "timed_out",
 ]
+
+
+TERMINAL_STATUSES = frozenset({
+    "completed",
+    "failed",
+    "timed_out",
+})
+
+PERSISTENCE_RETRY_DELAYS = (
+    0.25,
+    0.75,
+)
+
+RETRYABLE_DATABASE_ERRORS = (
+    AutoReconnect,
+    ConnectionFailure,
+    NetworkTimeout,
+    ServerSelectionTimeoutError,
+)
 
 
 class JobStore(Protocol):
@@ -101,8 +127,49 @@ class Job(BaseModel):
     result: WorkflowState | None = None
 
 
+def _elapsed_ms(started: float) -> int:
+
+    return max(
+        0,
+        int(
+            (time.perf_counter() - started)
+            * 1000
+        ),
+    )
+
+
+def _datetime_duration_ms(
+    started: datetime | None,
+    finished: datetime | None,
+) -> int | None:
+
+    if started is None or finished is None:
+        return None
+
+    return max(
+        0,
+        int(
+            (finished - started).total_seconds()
+            * 1000
+        ),
+    )
+
+
 class TaskManager:
-    """Schedule workflows and persist their lifecycle."""
+    """Manage persistent, single-instance workflow execution.
+
+    Guarantees:
+    - Atomic admission for duplicate analysis jobs.
+    - Cancellation-safe submission.
+    - Bounded concurrent execution.
+    - Independent queue and execution timing.
+    - Bounded transient persistence retries.
+    - Graceful shutdown of admitted jobs.
+    - Existing human-review callback integration.
+
+    Distributed deployments require separate worker
+    ownership and lease-based orphan recovery.
+    """
 
     def __init__(
         self,
@@ -119,43 +186,65 @@ class TaskManager:
 
         settings = get_settings()
 
-        self._store = store
-
-        self._runner = runner
-
-        self._on_finished = on_finished
-
         concurrency = (
             settings.max_concurrent_jobs
             if max_concurrent is None
             else max_concurrent
         )
 
-        if concurrency <= 0:
-
+        if (
+            isinstance(concurrency, bool)
+            or not isinstance(concurrency, int)
+            or concurrency <= 0
+        ):
             raise ValueError(
-                "Maximum concurrent jobs must be positive"
+                "Maximum concurrent jobs must be "
+                "a positive integer"
             )
 
-        self._sem = asyncio.Semaphore(
-            concurrency
-        )
-
-        self._timeout = (
+        timeout = (
             settings.workflow_timeout_seconds
             if timeout_seconds is None
             else timeout_seconds
         )
 
-        if self._timeout <= 0:
-
+        if (
+            isinstance(timeout, bool)
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
             raise ValueError(
-                "Workflow timeout must be positive"
+                "Workflow timeout must be "
+                "finite and positive"
             )
 
-        self._tasks: set[asyncio.Task] = set()
+        self._store = store
+        self._runner = runner
+        self._on_finished = on_finished
+
+        self._sem = asyncio.Semaphore(
+            concurrency
+        )
+
+        self._timeout = float(timeout)
 
         self._closing = False
+
+        self._admissions: set[
+            asyncio.Task[str]
+        ] = set()
+
+        self._tasks: set[
+            asyncio.Task[None]
+        ] = set()
+
+        # Track jobs independently of task startup.
+        # A task cancelled before its first execution
+        # can still be finalized during shutdown.
+        self._active_jobs: dict[
+            str,
+            tuple[Job, WorkflowState],
+        ] = {}
 
     async def submit(
         self,
@@ -164,10 +253,13 @@ class TaskManager:
         *,
         active_dedupe_key: str | None = None,
     ) -> str:
-        """Atomically admit and schedule a workflow."""
+        """Submit a workflow without orphaning admitted jobs.
+
+        Cancellation of the HTTP request does not interrupt
+        the internal persistence-and-scheduling operation.
+        """
 
         if self._closing:
-
             raise RuntimeError(
                 "Task manager is shutting down"
             )
@@ -179,10 +271,41 @@ class TaskManager:
                 or not state.document_id
                 or not state.initiator_id
             ):
-
                 raise ValueError(
                     "Invalid deduplicated workflow"
                 )
+
+        admission = asyncio.create_task(
+            self._admit(
+                state,
+                deps,
+                active_dedupe_key=active_dedupe_key,
+            ),
+            name=f"admission-{state.request_id}",
+        )
+
+        self._admissions.add(
+            admission
+        )
+
+        admission.add_done_callback(
+            self._on_admission_done
+        )
+
+        # A disconnected client must not cancel a job
+        # after MongoDB has already accepted admission.
+        return await asyncio.shield(
+            admission
+        )
+
+    async def _admit(
+        self,
+        state: WorkflowState,
+        deps: Any,
+        *,
+        active_dedupe_key: str | None,
+    ) -> str:
+        """Persist and schedule exactly one admitted job."""
 
         job = Job(
             job_id=state.request_id,
@@ -205,7 +328,7 @@ class TaskManager:
             if not created:
 
                 logger.info(
-                    "Duplicate active analysis reused: "
+                    "Existing active analysis reused: "
                     "job_id=%s",
                     admitted_id,
                 )
@@ -213,7 +336,6 @@ class TaskManager:
                 return admitted_id
 
             if admitted_id != job.job_id:
-
                 raise RuntimeError(
                     "Unexpected admitted job identity"
                 )
@@ -225,19 +347,17 @@ class TaskManager:
                 required=True,
             )
 
+        self._active_jobs[job.job_id] = (
+            job,
+            state,
+        )
+
         if self._closing:
 
-            job.status = "failed"
-
-            job.failed_step = "server_shutdown"
-
-            job.finished_at = utc_now()
-
-            job.active_dedupe_key = None
-
-            await self._save(
+            await self._finalize_interrupted(
                 job,
-                required=True,
+                state,
+                reason="server_shutdown",
             )
 
             raise RuntimeError(
@@ -261,11 +381,31 @@ class TaskManager:
 
         return job.job_id
 
+    def _on_admission_done(
+        self,
+        task: asyncio.Task[str],
+    ) -> None:
+
+        self._admissions.discard(
+            task
+        )
+
+        if task.cancelled():
+            return
+
+        error = task.exception()
+
+        if error is not None:
+
+            logger.error(
+                "Job admission failed: error_type=%s",
+                type(error).__name__,
+            )
+
     def _on_task_done(
         self,
-        task: asyncio.Task,
+        task: asyncio.Task[None],
     ) -> None:
-        """Remove completed tasks and observe exceptions."""
 
         self._tasks.discard(
             task
@@ -279,7 +419,7 @@ class TaskManager:
         if error is not None:
 
             logger.error(
-                "Unhandled workflow task failure: "
+                "Unhandled job execution failure: "
                 "error_type=%s",
                 type(error).__name__,
             )
@@ -289,20 +429,23 @@ class TaskManager:
         job_id: str,
     ) -> Job | None:
 
-        doc = await self._store.get(
+        document = await self._store.get(
             job_id
         )
 
         return (
-            Job.model_validate(doc)
-            if doc is not None
+            Job.model_validate(document)
+            if document is not None
             else None
         )
 
     async def recover_orphans(
         self,
     ) -> int:
-        """Recover interrupted jobs after application restart."""
+        """Recover jobs interrupted by a previous process.
+
+        Requires a single workflow-executing instance.
+        """
 
         count = await self._store.fail_orphans(
             utc_now().isoformat()
@@ -311,7 +454,7 @@ class TaskManager:
         if count:
 
             logger.warning(
-                "Recovered %d interrupted jobs",
+                "Recovered interrupted jobs: count=%d",
                 count,
             )
 
@@ -320,20 +463,36 @@ class TaskManager:
     async def wait_all(
         self,
     ) -> None:
+        """Wait until admitted work finishes."""
 
-        while self._tasks:
+        while self._admissions or self._tasks:
+
+            pending = [
+                *self._admissions,
+                *self._tasks,
+            ]
 
             await asyncio.gather(
-                *list(self._tasks),
+                *pending,
                 return_exceptions=True,
             )
 
     async def shutdown(
         self,
     ) -> None:
-        """Stop accepting work and cancel outstanding tasks."""
+        """Stop admission and finalize outstanding jobs."""
 
         self._closing = True
+
+        # Finish all in-flight database admissions.
+        # Newly admitted jobs will observe _closing
+        # and persist a failed terminal state.
+        if self._admissions:
+
+            await asyncio.gather(
+                *list(self._admissions),
+                return_exceptions=True,
+            )
 
         tasks = list(
             self._tasks
@@ -343,46 +502,155 @@ class TaskManager:
 
             task.cancel()
 
-        await asyncio.gather(
-            *tasks,
-            return_exceptions=True,
+        if tasks:
+
+            await asyncio.gather(
+                *tasks,
+                return_exceptions=True,
+            )
+
+        # Covers tasks cancelled before entering _run,
+        # as well as previously failed terminal writes.
+        remaining = list(
+            self._active_jobs.values()
         )
+
+        for job, state in remaining:
+
+            try:
+
+                if job.status in TERMINAL_STATUSES:
+
+                    await self._save(
+                        job,
+                        required=True,
+                        retry_transient=True,
+                    )
+
+                    self._active_jobs.pop(
+                        job.job_id,
+                        None,
+                    )
+
+                else:
+
+                    await self._finalize_interrupted(
+                        job,
+                        state,
+                        reason="server_shutdown",
+                    )
+
+            except Exception as exc:
+
+                logger.error(
+                    "Shutdown job recovery failed: "
+                    "job_id=%s error_type=%s",
+                    job.job_id,
+                    type(exc).__name__,
+                )
+
+        if self._active_jobs:
+
+            logger.critical(
+                "Unpersisted jobs remain after shutdown: "
+                "count=%d",
+                len(self._active_jobs),
+            )
 
     async def _save(
         self,
         job: Job,
         *,
         required: bool = False,
+        retry_transient: bool = False,
     ) -> None:
+        """Persist a stable job snapshot.
 
-        try:
+        Retrying an identical replacement by job ID
+        is safe within the single-instance architecture.
+        """
 
-            await self._store.save(
-                job.job_id,
-                job.model_dump(mode="json"),
-            )
+        document = job.model_dump(
+            mode="json"
+        )
 
-        except Exception as exc:
+        delays = (
+            PERSISTENCE_RETRY_DELAYS
+            if retry_transient
+            else ()
+        )
 
-            logger.error(
-                "Job persistence failed: "
-                "job_id=%s status=%s error_type=%s",
-                job.job_id,
-                job.status,
-                type(exc).__name__,
-            )
+        for attempt in range(
+            len(delays) + 1
+        ):
 
-            if required:
+            try:
+
+                await self._store.save(
+                    job.job_id,
+                    document,
+                )
+
+                return
+
+            except asyncio.CancelledError:
                 raise
+
+            except RETRYABLE_DATABASE_ERRORS as exc:
+
+                if attempt < len(delays):
+
+                    logger.warning(
+                        "Retrying job persistence: "
+                        "job_id=%s status=%s "
+                        "attempt=%d error_type=%s",
+                        job.job_id,
+                        job.status,
+                        attempt + 1,
+                        type(exc).__name__,
+                    )
+
+                    await asyncio.sleep(
+                        delays[attempt]
+                    )
+
+                    continue
+
+                logger.error(
+                    "Job persistence retries exhausted: "
+                    "job_id=%s status=%s error_type=%s",
+                    job.job_id,
+                    job.status,
+                    type(exc).__name__,
+                )
+
+                if required:
+                    raise
+
+                return
+
+            except Exception as exc:
+
+                logger.error(
+                    "Job persistence failed: "
+                    "job_id=%s status=%s error_type=%s",
+                    job.job_id,
+                    job.status,
+                    type(exc).__name__,
+                )
+
+                if required:
+                    raise
+
+                return
 
     async def _notify(
         self,
         job: Job,
     ) -> None:
-        """Run existing post-workflow review processing."""
+        """Execute existing post-workflow review processing."""
 
         if self._on_finished is None:
-
             return
 
         try:
@@ -399,14 +667,79 @@ class TaskManager:
                     job
                 )
 
+        except asyncio.CancelledError:
+            raise
+
         except Exception as exc:
 
             logger.error(
-                "Job follow-up failed: "
+                "Job post-processing failed: "
                 "job_id=%s error_type=%s",
                 job.job_id,
                 type(exc).__name__,
             )
+
+    async def _persist_terminal(
+        self,
+        job: Job,
+        state: WorkflowState,
+    ) -> None:
+        """Persist a terminal job and release its identity."""
+
+        if job.status not in TERMINAL_STATUSES:
+
+            raise RuntimeError(
+                "Expected terminal job status"
+            )
+
+        job.finished_at = (
+            job.finished_at
+            or utc_now()
+        )
+
+        job.failed_step = (
+            state.failed_step
+        )
+
+        job.result = state
+
+        job.active_dedupe_key = None
+
+        await self._save(
+            job,
+            required=True,
+            retry_transient=True,
+        )
+
+        self._active_jobs.pop(
+            job.job_id,
+            None,
+        )
+
+    async def _finalize_interrupted(
+        self,
+        job: Job,
+        state: WorkflowState,
+        *,
+        reason: str,
+    ) -> None:
+        """Finalize a job interrupted before normal completion."""
+
+        state.fail(reason)
+
+        job.status = "failed"
+
+        await self._persist_terminal(
+            job,
+            state,
+        )
+
+        logger.info(
+            "Interrupted job finalized: "
+            "job_id=%s reason=%s",
+            job.job_id,
+            reason,
+        )
 
     async def _run(
         self,
@@ -414,7 +747,7 @@ class TaskManager:
         state: WorkflowState,
         deps: Any,
     ) -> None:
-        """Execute a workflow within its persisted lifecycle."""
+        """Execute a job with independent lifecycle timings."""
 
         async with trace_async_span(
             "job.execute",
@@ -431,11 +764,14 @@ class TaskManager:
 
             cancelled = False
 
-            started = time.perf_counter()
+            execution_started: float | None = None
 
             try:
 
-                await self._save(job)
+                await self._save(
+                    job,
+                    required=True,
+                )
 
                 async with self._sem:
 
@@ -443,50 +779,87 @@ class TaskManager:
 
                     job.started_at = utc_now()
 
-                    # Do not execute expensive inference
-                    # if the running state cannot persist.
+                    queue_wait_ms = (
+                        _datetime_duration_ms(
+                            job.created_at,
+                            job.started_at,
+                        )
+                    )
+
+                    if queue_wait_ms is not None:
+
+                        span.set_attribute(
+                            "job.queue_wait_ms",
+                            queue_wait_ms,
+                        )
+
                     await self._save(
                         job,
                         required=True,
+                        retry_transient=True,
+                    )
+
+                    # Execution timing begins only when
+                    # the workflow is ready to run.
+                    execution_started = (
+                        time.perf_counter()
+                    )
+
+                    timeout_scope = asyncio.timeout(
+                        self._timeout
                     )
 
                     try:
 
-                        await asyncio.wait_for(
-                            self._runner(
+                        async with timeout_scope:
+
+                            await self._runner(
                                 state,
                                 deps,
-                            ),
-                            timeout=self._timeout,
-                        )
+                            )
 
                     except TimeoutError:
 
+                        # Distinguish workflow deadline
+                        # exhaustion from an unrelated
+                        # database or provider timeout.
+                        if not timeout_scope.expired():
+                            raise
+
                         state.fail(
                             "timeout"
-                        )
-
-                        state.duration_ms = int(
-                            (
-                                time.perf_counter()
-                                - started
-                            ) * 1000
                         )
 
                         job.status = "timed_out"
 
                         span.set_attribute(
                             "error.type",
-                            "TimeoutError",
+                            "WorkflowTimeout",
                         )
 
                     else:
 
-                        job.status = (
-                            "completed"
-                            if state.status == "completed"
-                            else "failed"
-                        )
+                        if timeout_scope.expired():
+
+                            state.fail(
+                                "timeout"
+                            )
+
+                            job.status = "timed_out"
+
+                        elif state.status == "completed":
+
+                            job.status = "completed"
+
+                        else:
+
+                            if state.status == "running":
+
+                                state.fail(
+                                    "incomplete_workflow"
+                                )
+
+                            job.status = "failed"
 
             except asyncio.CancelledError:
 
@@ -505,14 +878,11 @@ class TaskManager:
 
             except Exception as exc:
 
-                error_type = type(
-                    exc
-                ).__name__
+                error_type = type(exc).__name__
 
                 logger.error(
-                    "Unexpected workflow failure: "
-                    "job_id=%s trace_id=%s "
-                    "error_type=%s",
+                    "Workflow execution failed: "
+                    "job_id=%s trace_id=%s error_type=%s",
                     job.job_id,
                     job.trace_id,
                     error_type,
@@ -530,17 +900,53 @@ class TaskManager:
                     error_type,
                 )
 
+            if execution_started is not None:
+
+                execution_ms = _elapsed_ms(
+                    execution_started
+                )
+
+                span.set_attribute(
+                    "job.execution_ms",
+                    execution_ms,
+                )
+
+                if job.status != "completed":
+
+                    state.duration_ms = max(
+                        state.duration_ms,
+                        execution_ms,
+                    )
+
+            else:
+
+                execution_ms = 0
+
             job.finished_at = utc_now()
 
-            job.failed_step = (
-                state.failed_step
+            queue_wait_ms = _datetime_duration_ms(
+                job.created_at,
+                job.started_at,
             )
 
-            job.result = state
+            total_duration_ms = (
+                _datetime_duration_ms(
+                    job.created_at,
+                    job.finished_at,
+                )
+            )
 
-            # Terminal persistence releases the active
-            # MongoDB uniqueness constraint.
-            job.active_dedupe_key = None
+            if total_duration_ms is not None:
+
+                span.set_attribute(
+                    "job.end_to_end_ms",
+                    total_duration_ms,
+                )
+
+            span.set_attribute(
+                "job.status",
+                job.status,
+            )
 
             if job.status == "completed":
 
@@ -557,18 +963,39 @@ class TaskManager:
                     )
                 )
 
-            # Review processing must not run against
-            # a result that failed to persist.
-            await self._save(
+            persistence_started = (
+                time.perf_counter()
+            )
+
+            await self._persist_terminal(
                 job,
-                required=True,
+                state,
+            )
+
+            persistence_ms = _elapsed_ms(
+                persistence_started
+            )
+
+            span.set_attribute(
+                "job.terminal_persistence_ms",
+                persistence_ms,
             )
 
             logger.info(
-                "Job finished: "
-                "job_id=%s status=%s trace_id=%s",
+                "Job completed: "
+                "job_id=%s workflow=%s status=%s "
+                "queue_wait_ms=%s execution_ms=%d "
+                "end_to_end_ms=%s persistence_ms=%d "
+                "llm_calls=%d tokens=%d trace_id=%s",
                 job.job_id,
+                job.workflow,
                 job.status,
+                queue_wait_ms,
+                execution_ms,
+                total_duration_ms,
+                persistence_ms,
+                state.total_llm_calls,
+                state.total_tokens,
                 job.trace_id,
             )
 

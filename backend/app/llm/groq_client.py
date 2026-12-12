@@ -1,10 +1,12 @@
-"""Groq inference with bounded retries and observable token accounting."""
+
+"""Groq inference with cache-aware accounting and bounded retries."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import math
+import random
 import time
 
 from datetime import datetime, timezone
@@ -15,7 +17,10 @@ from groq import AsyncGroq, GroqError
 from pydantic import BaseModel
 
 from app.config import get_settings
-from app.llm.rate_limiter import TokenRateLimiter
+from app.llm.rate_limiter import (
+    RateLimitWaitExceeded,
+    TokenRateLimiter,
+)
 from app.llm.token_manager import (
     ensure_budget,
     estimate_tokens,
@@ -29,7 +34,12 @@ from app.observability.tracing import trace_llm_call
 
 logger = logging.getLogger(__name__)
 
+
 MAX_RETRY_WAIT_SECONDS = 60.0
+
+MAX_ADMISSION_WAIT_SECONDS : float | None = None
+
+MAX_RETRY_JITTER_SECONDS = 0.25
 
 SAFE_FINISH_REASONS = frozenset({
     "stop",
@@ -41,6 +51,8 @@ SAFE_FINISH_REASONS = frozenset({
 
 
 class LLMResult(BaseModel):
+    """Provider response and token accounting metadata."""
+
     text: str
     model: str
 
@@ -50,12 +62,19 @@ class LLMResult(BaseModel):
     latency_ms: int
 
     finish_reason: str | None = None
+
     waited_ms: int = 0
+
     usage_known: bool = True
+
+    cached_prompt_tokens: int = 0
+
+    rate_limit_tokens: int | None = None
 
 
 @lru_cache
 def _get_client() -> AsyncGroq:
+    """Reuse a single asynchronous Groq client."""
 
     settings = get_settings()
 
@@ -68,23 +87,29 @@ def _get_client() -> AsyncGroq:
         api_key=settings.groq_api_key,
         timeout=settings.groq_timeout_seconds,
 
-        # Every retry must pass through LegalMind's
-        # token budget and rate limiter.
+        # Disable hidden SDK retries. Every attempt
+        # must pass through application token accounting.
         max_retries=0,
     )
 
 
 @lru_cache
 def get_limiter() -> TokenRateLimiter:
+    """Return the shared process-local TPM limiter."""
 
     settings = get_settings()
 
     limit = settings.groq_tpm_limit
     safety = settings.groq_tpm_safety
 
-    if limit < 0:
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or limit < 0
+    ):
         raise ValueError(
-            "Groq TPM limit cannot be negative"
+            "Groq TPM limit must be "
+            "a non-negative integer"
         )
 
     if limit == 0:
@@ -138,19 +163,36 @@ def _status_code(
         None,
     )
 
-    return status if isinstance(status, int) else None
+    return (
+        status
+        if isinstance(status, int)
+        else None
+    )
+
+
+def _fallback_retry_delay(
+    attempt: int,
+) -> float:
+    """Apply bounded exponential backoff with jitter."""
+
+    delay = min(
+        30.0,
+        float(
+            2 ** min(attempt - 1, 5)
+        ),
+    )
+
+    return delay + random.uniform(
+        0.0,
+        MAX_RETRY_JITTER_SECONDS,
+    )
 
 
 def _retry_delay(
     exc: BaseException,
     attempt: int,
 ) -> float:
-    """Respect Retry-After when supplied by the provider."""
-
-    fallback = min(
-        30.0,
-        float(2 ** min(attempt - 1, 5)),
-    )
+    """Respect valid provider Retry-After headers."""
 
     response = getattr(
         exc,
@@ -165,18 +207,29 @@ def _retry_delay(
     )
 
     if headers is None:
-        return fallback
+        return _fallback_retry_delay(
+            attempt
+        )
 
     milliseconds = headers.get(
         "retry-after-ms"
     )
 
     if milliseconds:
-        try:
-            seconds = float(milliseconds) / 1000
 
-            if math.isfinite(seconds) and seconds >= 0:
-                return max(0.25, seconds)
+        try:
+            seconds = float(
+                milliseconds
+            ) / 1000
+
+            if (
+                math.isfinite(seconds)
+                and seconds >= 0
+            ):
+                return max(
+                    0.25,
+                    seconds,
+                )
 
         except (ValueError, TypeError):
             pass
@@ -186,21 +239,34 @@ def _retry_delay(
     )
 
     if not value:
-        return fallback
+        return _fallback_retry_delay(
+            attempt
+        )
 
     try:
+
         seconds = float(value)
 
-        if math.isfinite(seconds) and seconds >= 0:
-            return max(0.25, seconds)
+        if (
+            math.isfinite(seconds)
+            and seconds >= 0
+        ):
+            return max(
+                0.25,
+                seconds,
+            )
 
     except (ValueError, TypeError):
         pass
 
     try:
-        deadline = parsedate_to_datetime(value)
+
+        deadline = parsedate_to_datetime(
+            value
+        )
 
         if deadline.tzinfo is None:
+
             deadline = deadline.replace(
                 tzinfo=timezone.utc
             )
@@ -210,10 +276,19 @@ def _retry_delay(
             - datetime.now(timezone.utc)
         ).total_seconds()
 
-        return max(0.25, seconds)
+        return max(
+            0.25,
+            seconds,
+        )
 
-    except (ValueError, TypeError, OverflowError):
-        return fallback
+    except (
+        ValueError,
+        TypeError,
+        OverflowError,
+    ):
+        return _fallback_retry_delay(
+            attempt
+        )
 
 
 def _record_metric(
@@ -225,9 +300,10 @@ def _record_metric(
     waited_ms: int,
     error_type: str | None = None,
 ) -> None:
-    """Telemetry failures must not invalidate provider results."""
+    """Telemetry failures never invalidate inference."""
 
     try:
+
         record_llm_usage(
             model=model,
             prompt_tokens=prompt_tokens,
@@ -238,8 +314,10 @@ def _record_metric(
         )
 
     except Exception as exc:
+
         logger.warning(
-            "LLM metrics unavailable: %s",
+            "LLM metrics unavailable: "
+            "error_type=%s",
             type(exc).__name__,
         )
 
@@ -255,6 +333,90 @@ def _valid_token_count(
     )
 
 
+def _cached_prompt_tokens(
+    usage,
+    prompt_tokens: int,
+) -> int:
+    """Extract provider-confirmed cached prompt tokens.
+
+    Missing, malformed or inconsistent metadata never
+    reduces local rate-limit accounting.
+    """
+
+    details = getattr(
+        usage,
+        "prompt_tokens_details",
+        None,
+    )
+
+    if details is None:
+        return 0
+
+    if isinstance(details, dict):
+
+        cached = details.get(
+            "cached_tokens"
+        )
+
+    else:
+
+        cached = getattr(
+            details,
+            "cached_tokens",
+            None,
+        )
+
+    if cached is None:
+        return 0
+
+    if (
+        not _valid_token_count(cached)
+        or cached > prompt_tokens
+    ):
+
+        logger.warning(
+            "Invalid provider prompt-cache metadata"
+        )
+
+        return 0
+
+    return cached
+
+
+def _validate_messages(
+    messages: list[dict[str, str]],
+) -> None:
+    """Reject invalid textual messages before admission."""
+
+    if not messages:
+        raise ValueError(
+            "At least one message is required"
+        )
+
+    for message in messages:
+
+        if not isinstance(message, dict):
+            raise TypeError(
+                "Each message must be a dictionary"
+            )
+
+        if not isinstance(
+            message.get("role"),
+            str,
+        ):
+            raise ValueError(
+                "Each message requires a valid role"
+            )
+
+        if not isinstance(
+            message.get("content"),
+            str,
+        ):
+            raise ValueError(
+                "Each message requires textual content"
+            )
+
+
 async def chat(
     messages: list[dict[str, str]],
     *,
@@ -262,6 +424,12 @@ async def chat(
     temperature: float | None = None,
     max_tokens: int | None = None,
 ) -> LLMResult:
+    """Execute an LLM operation with bounded provider retries.
+
+    The request budget records complete provider-reported
+    usage. The TPM limiter excludes only confirmed cached
+    prompt tokens after successful provider processing.
+    """
 
     settings = get_settings()
 
@@ -284,32 +452,69 @@ async def chat(
             "max_tokens must be a positive integer"
         )
 
-    if not messages:
-        raise ValueError(
-            "At least one message is required"
-        )
+    _validate_messages(
+        messages
+    )
 
     retries = settings.groq_max_retries
 
-    if retries < 0:
+    if (
+        isinstance(retries, bool)
+        or not isinstance(retries, int)
+        or retries < 0
+    ):
         raise ValueError(
-            "Retry count cannot be negative"
+            "Retry count must be a non-negative integer"
         )
 
     estimated_prompt = sum(
-        estimate_tokens(message["content"]) + 4
+        estimate_tokens(
+            message["content"]
+        ) + 4
         for message in messages
     )
 
-    reserved = estimated_prompt + cap
+    reserved = (
+        estimated_prompt + cap
+    )
 
     total_waited_ms = 0
 
-    for attempt in range(1, retries + 2):
+    retry_deadline: float | None = None
+
+    last_throttle: GroqError | None = None
+
+    for attempt in range(
+        1,
+        retries + 2,
+    ):
 
         ensure_budget()
 
+        admission_wait = (
+            MAX_ADMISSION_WAIT_SECONDS
+        )
+
+        if retry_deadline is not None:
+
+            remaining = (
+                retry_deadline
+                - time.monotonic()
+            )
+
+            if remaining <= 0:
+
+                if last_throttle is not None:
+                    raise last_throttle
+
+                raise RateLimitWaitExceeded(
+                    "Provider retry deadline exceeded"
+                )
+
+            admission_wait = remaining
+
         try:
+
             with reserve_budget(reserved):
 
                 result = await _execute_chat(
@@ -319,19 +524,26 @@ async def chat(
                     cap=cap,
                     reserved=reserved,
                     attempt=attempt,
+                    max_wait_seconds=admission_wait,
                 )
 
-            if total_waited_ms:
-                return result.model_copy(
-                    update={
-                        "waited_ms": (
-                            result.waited_ms
-                            + total_waited_ms
-                        )
-                    }
-                )
+            return result.model_copy(
+                update={
+                    "waited_ms": (
+                        result.waited_ms
+                        + total_waited_ms
+                    ),
+                }
+            )
 
-            return result
+        except RateLimitWaitExceeded:
+
+            # Preserve the original provider throttle
+            # error when retry admission expires.
+            if last_throttle is not None:
+                raise last_throttle from None
+
+            raise
 
         except GroqError as exc:
 
@@ -341,17 +553,38 @@ async def chat(
             if attempt > retries:
                 raise
 
+            last_throttle = exc
+
+            if retry_deadline is None:
+
+                retry_deadline = (
+                    time.monotonic()
+                    + MAX_RETRY_WAIT_SECONDS
+                )
+
             cooldown = (
                 get_limiter()
                 .cooldown_remaining
             )
 
-            if cooldown > MAX_RETRY_WAIT_SECONDS:
+            remaining = max(
+                0.0,
+                retry_deadline
+                - time.monotonic(),
+            )
+
+            if (
+                remaining <= 0
+                or cooldown > remaining
+            ):
 
                 logger.warning(
-                    "Provider cooldown exceeds retry "
-                    "wait limit: attempt=%d",
+                    "Provider retry budget exhausted: "
+                    "attempt=%d cooldown_ms=%d "
+                    "remaining_ms=%d",
                     attempt,
+                    int(cooldown * 1000),
+                    int(remaining * 1000),
                 )
 
                 raise
@@ -364,14 +597,13 @@ async def chat(
 
             logger.warning(
                 "Groq throttled request: "
-                "attempt=%d/%d cooldown_ms=%d",
+                "attempt=%d/%d cooldown_ms=%d "
+                "retry_remaining_ms=%d",
                 attempt,
                 retries + 1,
                 int(cooldown * 1000),
+                int(remaining * 1000),
             )
-
-            # The next acquire() respects the
-            # shared cooldown and token reservations.
 
     raise RuntimeError(
         "Unexpected provider retry termination"
@@ -386,15 +618,20 @@ async def _execute_chat(
     cap: int,
     reserved: int,
     attempt: int = 1,
+    max_wait_seconds: float | None = None,
 ) -> LLMResult:
+    """Execute one observable and accounted provider attempt."""
 
     settings = get_settings()
+
     client = _get_client()
+
     limiter = get_limiter()
 
     extra: dict = {}
 
     if settings.llm_reasoning_effort:
+
         extra["reasoning_effort"] = (
             settings.llm_reasoning_effort
         )
@@ -415,9 +652,56 @@ async def _execute_chat(
 
         wait_started = time.perf_counter()
 
-        ticket = await limiter.acquire(
-            reserved
-        )
+        try:
+
+            estimated_wait = (
+                limiter.estimate_wait(
+                    reserved
+                )
+            )
+
+            span.set_attribute(
+                "llm.estimated_wait_ms",
+                int(estimated_wait * 1000),
+            )
+
+            ticket = await limiter.acquire(
+                reserved,
+                max_wait_seconds=max_wait_seconds,
+            )
+
+        except (
+            asyncio.CancelledError,
+            Exception,
+        ) as exc:
+
+            waited_ms = _elapsed_ms(
+                wait_started
+            )
+
+            span.set_attribute(
+                "llm.waited_ms",
+                waited_ms,
+            )
+
+            span.set_attribute(
+                "llm.admission_failed",
+                True,
+            )
+
+            logger.warning(
+                "LLM admission failed: "
+                "model=%s attempt=%d "
+                "error_type=%s waited_ms=%d",
+                model_name,
+                attempt,
+                type(exc).__name__,
+                waited_ms,
+            )
+
+            # No provider request was dispatched.
+            # Do not record fabricated provider usage.
+            raise
 
         waited_ms = _elapsed_ms(
             wait_started
@@ -431,12 +715,19 @@ async def _execute_chat(
         started = time.perf_counter()
 
         prompt_tokens = 0
+
         completion_tokens = 0
 
+        cached_tokens = 0
+
+        rate_limit_tokens: int | None = None
+
         usage_known = False
+
         accounted = False
 
         try:
+
             response = (
                 await client.chat.completions.create(
                     model=model_name,
@@ -475,34 +766,57 @@ async def _execute_chat(
                     usage.completion_tokens
                 )
 
-                usage_known = True
-
-                limiter.reconcile(
-                    ticket,
-                    prompt_tokens
-                    + completion_tokens,
+                cached_tokens = (
+                    _cached_prompt_tokens(
+                        usage,
+                        prompt_tokens,
+                    )
                 )
 
+                total_tokens = (
+                    prompt_tokens
+                    + completion_tokens
+                )
+
+                rate_limit_tokens = (
+                    total_tokens
+                    - cached_tokens
+                )
+
+                # Preserve the full request-wide usage
+                # independently of provider TPM discounts.
                 record_usage(
                     prompt_tokens,
                     completion_tokens,
                     latency_ms,
                 )
 
+                usage_known = True
+
+                accounted = True
+
+                # Only provider-confirmed cache hits
+                # reduce the rate-limit reservation.
+                limiter.reconcile(
+                    ticket,
+                    total_tokens,
+                    cached_tokens=cached_tokens,
+                )
+
             else:
 
-                # Retain the limiter reservation and
-                # charge the conservative budget estimate.
+                # Unknown usage must not restore budget
+                # or release the original TPM reservation.
                 record_unknown_usage(
                     reserved,
                     latency_ms,
                 )
 
+                accounted = True
+
                 logger.warning(
                     "Provider token usage unavailable"
                 )
-
-            accounted = True
 
             if not response.choices:
                 raise RuntimeError(
@@ -512,7 +826,10 @@ async def _execute_chat(
             choice = response.choices[0]
 
             result = LLMResult(
-                text=choice.message.content or "",
+                text=(
+                    choice.message.content
+                    or ""
+                ),
                 model=response.model,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
@@ -520,22 +837,29 @@ async def _execute_chat(
                 finish_reason=choice.finish_reason,
                 waited_ms=waited_ms,
                 usage_known=usage_known,
+                cached_prompt_tokens=cached_tokens,
+                rate_limit_tokens=rate_limit_tokens,
             )
 
-        except (asyncio.CancelledError, Exception) as exc:
+        except (
+            asyncio.CancelledError,
+            Exception,
+        ) as exc:
 
             latency_ms = _elapsed_ms(
                 started
             )
 
-            status = _status_code(exc)
+            status = _status_code(
+                exc
+            )
 
             if not accounted:
 
                 if status == 429:
 
-                    # Request was rejected. Record the
-                    # attempt without inventing billed usage.
+                    # Record a rejected provider attempt
+                    # without inventing billable tokens.
                     record_usage(
                         0,
                         0,
@@ -544,12 +868,14 @@ async def _execute_chat(
 
                 else:
 
-                    # The provider may have processed
-                    # a failed or cancelled request.
+                    # A failed or cancelled request may
+                    # have consumed provider resources.
                     record_unknown_usage(
                         reserved,
                         latency_ms,
                     )
+
+                accounted = True
 
             if status == 429:
 
@@ -558,21 +884,25 @@ async def _execute_chat(
                     attempt,
                 )
 
-                limiter.defer(delay)
+                limiter.defer(
+                    delay
+                )
 
                 span.set_attribute(
                     "llm.cooldown_ms",
                     int(delay * 1000),
                 )
 
-                # Keep the local TPM reservation because
-                # the provider may count rejected attempts.
+                # Keep the local reservation because
+                # rejected requests can affect quotas.
                 try:
+
                     setattr(
                         exc,
                         "_legalmind_waited_ms",
                         waited_ms,
                     )
+
                 except Exception:
                     pass
 
@@ -587,6 +917,7 @@ async def _execute_chat(
             )
 
             if status is not None:
+
                 span.set_attribute(
                     "http.response.status_code",
                     status,
@@ -603,8 +934,8 @@ async def _execute_chat(
 
             logger.warning(
                 "LLM attempt failed: "
-                "model=%s attempt=%d type=%s status=%s "
-                "waited_ms=%d latency_ms=%d",
+                "model=%s attempt=%d type=%s "
+                "status=%s waited_ms=%d latency_ms=%d",
                 model_name,
                 attempt,
                 type(exc).__name__,
@@ -631,6 +962,18 @@ async def _execute_chat(
         )
 
         span.set_attribute(
+            "llm.cached_prompt_tokens",
+            cached_tokens,
+        )
+
+        if rate_limit_tokens is not None:
+
+            span.set_attribute(
+                "llm.rate_limit_tokens",
+                rate_limit_tokens,
+            )
+
+        span.set_attribute(
             "llm.duration_ms",
             latency_ms,
         )
@@ -644,7 +987,8 @@ async def _execute_chat(
 
             finish_reason = (
                 result.finish_reason
-                if result.finish_reason in SAFE_FINISH_REASONS
+                if result.finish_reason
+                in SAFE_FINISH_REASONS
                 else "unknown"
             )
 
@@ -662,13 +1006,17 @@ async def _execute_chat(
     )
 
     logger.info(
-        "LLM completed: model=%s attempt=%d "
+        "LLM completed: "
+        "model=%s attempt=%d "
         "prompt_tokens=%d completion_tokens=%d "
+        "cached_prompt_tokens=%d rate_limit_tokens=%s "
         "usage_known=%s latency_ms=%d waited_ms=%d",
         result.model,
         attempt,
         result.prompt_tokens,
         result.completion_tokens,
+        result.cached_prompt_tokens,
+        result.rate_limit_tokens,
         result.usage_known,
         result.latency_ms,
         result.waited_ms,

@@ -1,5 +1,5 @@
 
-"""Budget-aware concurrent semantic verification."""
+"""Concurrent, budget-aware semantic verification."""
 
 from __future__ import annotations
 
@@ -10,12 +10,13 @@ import time
 from dataclasses import dataclass, field
 
 from app.agents.verification.agent import (
+    MAX_BATCH_ITEMS,
     Claim,
     SemanticBatch,
     SemanticExecution,
     VerificationAgent,
     _merge_verdicts,
-    _next_batch,
+    _prepare_batch,
     _warning,
 )
 from app.agents.verification.schemas import (
@@ -33,8 +34,9 @@ from app.llm.token_manager import (
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class BatchResult:
+    """Result of an independently executed semantic batch."""
 
     batch: SemanticBatch
 
@@ -48,35 +50,65 @@ class BatchResult:
 
     @property
     def successful(self) -> bool:
+
         return self.error_type is None
 
 
+@dataclass(slots=True)
+class PlanningMetrics:
+    """Request-local batch planning diagnostics."""
+
+    candidate_builds: int = 0
+
+    fast_path_hits: int = 0
+
+    binary_searches: int = 0
+
+    duration_ms: float = 0.0
+
+
+def _elapsed_ms(
+    started: float,
+) -> int:
+
+    return max(
+        0,
+        int(
+            (time.perf_counter() - started)
+            * 1000
+        ),
+    )
+
+
 def _request_capacity() -> int | None:
-    """Return available request-wide token capacity."""
+    """Return the remaining request-wide token budget."""
 
     tracker = get_tracker()
 
-    if tracker is None:
-        return None
-
-    return tracker.remaining_tokens
+    return (
+        tracker.remaining_tokens
+        if tracker is not None
+        else None
+    )
 
 
 def _provider_capacity() -> int | None:
-    """Return the maximum locally permitted call size."""
+    """Return the maximum permitted provider reservation."""
 
     limiter = get_limiter()
 
-    if limiter.limit <= 0:
-        return None
-
-    return limiter.limit
+    return (
+        limiter.limit
+        if limiter.limit > 0
+        else None
+    )
 
 
 def _batch_capacity(
     request_capacity: int | None,
     provider_capacity: int | None,
 ) -> int | None:
+    """Combine request-wide and provider call constraints."""
 
     capacities = [
         capacity
@@ -94,20 +126,160 @@ def _batch_capacity(
     )
 
 
+class SemanticBatchPlanner:
+    """Select the largest admissible consecutive claim batch.
+
+    Uses the existing authoritative prompt builder and
+    token estimator.
+
+    Planning is request-local. Contract evidence and
+    generated prompts are never cached across requests.
+    """
+
+    def __init__(self) -> None:
+
+        self.metrics = PlanningMetrics()
+
+    def _build(
+        self,
+        claims: list[Claim],
+        offset: int,
+        count: int,
+    ) -> SemanticBatch:
+
+        self.metrics.candidate_builds += 1
+
+        return _prepare_batch(
+            claims[offset:offset + count]
+        )
+
+    def next_batch(
+        self,
+        claims: list[Claim],
+        offset: int,
+        capacity: int | None,
+    ) -> SemanticBatch | None:
+        """Find the largest batch fitting the available budget.
+
+        Adding claims increases the serialized prompt length
+        and cannot decrease the existing output-token budget.
+        This permits binary search without changing the
+        original greedy batch selection behavior.
+        """
+
+        started = time.perf_counter()
+
+        try:
+
+            return self._select(
+                claims,
+                offset,
+                capacity,
+            )
+
+        finally:
+
+            self.metrics.duration_ms += (
+                time.perf_counter() - started
+            ) * 1000
+
+    def _select(
+        self,
+        claims: list[Claim],
+        offset: int,
+        capacity: int | None,
+    ) -> SemanticBatch | None:
+
+        if offset < 0:
+
+            raise ValueError(
+                "Claim offset cannot be negative"
+            )
+
+        remaining = len(claims) - offset
+
+        if remaining <= 0:
+            return None
+
+        if capacity is not None and capacity <= 0:
+            return None
+
+        maximum_count = min(
+            remaining,
+            MAX_BATCH_ITEMS,
+        )
+
+        # Fast path:
+        # Most unconstrained batches require only one
+        # prompt construction and token estimate.
+        largest = self._build(
+            claims,
+            offset,
+            maximum_count,
+        )
+
+        if (
+            capacity is None
+            or largest.estimated_tokens <= capacity
+        ):
+
+            self.metrics.fast_path_hits += 1
+
+            return largest
+
+        if maximum_count == 1:
+            return None
+
+        # Constrained path:
+        # Locate the largest admissible prefix.
+        self.metrics.binary_searches += 1
+
+        low = 1
+
+        high = maximum_count - 1
+
+        accepted: SemanticBatch | None = None
+
+        while low <= high:
+
+            count = (
+                low + high
+            ) // 2
+
+            candidate = self._build(
+                claims,
+                offset,
+                count,
+            )
+
+            if candidate.estimated_tokens <= capacity:
+
+                accepted = candidate
+
+                low = count + 1
+
+            else:
+
+                high = count - 1
+
+        return accepted
+
+
 class OptimizedVerificationAgent(
     VerificationAgent
 ):
-    """Run independent evidence checks concurrently."""
+    """Concurrent semantic verification with efficient planning."""
 
     description = (
-        "Budget-aware concurrent contractual "
-        "semantic verification"
+        "Budget-aware concurrent contractual verification "
+        "with optimized semantic batch planning"
     )
 
     async def _execute_batch(
         self,
         batch: SemanticBatch,
     ) -> BatchResult:
+        """Execute and validate one independent batch."""
 
         started = time.perf_counter()
 
@@ -128,10 +300,8 @@ class OptimizedVerificationAgent(
             return BatchResult(
                 batch=batch,
                 verdicts=verdicts,
-                duration_ms=int(
-                    (
-                        time.perf_counter() - started
-                    ) * 1000
+                duration_ms=_elapsed_ms(
+                    started
                 ),
             )
 
@@ -146,8 +316,8 @@ class OptimizedVerificationAgent(
 
             error_type = type(exc).__name__
 
-        duration_ms = int(
-            (time.perf_counter() - started) * 1000
+        duration_ms = _elapsed_ms(
+            started
         )
 
         logger.warning(
@@ -168,6 +338,14 @@ class OptimizedVerificationAgent(
         self,
         claims: list[Claim],
     ) -> SemanticExecution:
+        """Verify claims using bounded concurrent batch waves.
+
+        Every scheduled batch respects estimated request
+        and provider capacity.
+
+        Missing or invalid verdicts remain subject to
+        the inherited fail-closed verification policy.
+        """
 
         execution = SemanticExecution(
             verdicts={},
@@ -179,13 +357,18 @@ class OptimizedVerificationAgent(
 
         started = time.perf_counter()
 
+        planner = SemanticBatchPlanner()
+
         concurrency = (
             get_settings()
             .verification_max_parallel_batches
         )
 
         offset = 0
+
         wave_number = 0
+
+        total_estimated_tokens = 0
 
         while offset < len(claims):
 
@@ -218,7 +401,7 @@ class OptimizedVerificationAgent(
                     provider_capacity,
                 )
 
-                batch = _next_batch(
+                batch = planner.next_batch(
                     claims,
                     offset,
                     capacity,
@@ -228,20 +411,22 @@ class OptimizedVerificationAgent(
 
                     if wave:
 
-                        # The current wave is full.
-                        # Preserve the claim for the
-                        # next wave after reconciliation.
+                        # Preserve the next claim until
+                        # the current wave has completed
+                        # and reservations are reconciled.
                         break
 
-                    # This claim cannot fit even when
-                    # the current wave is empty.
+                    # This individual claim cannot fit
+                    # within the available capacity.
                     execution.skipped_items += 1
 
                     offset += 1
 
                     continue
 
-                wave.append(batch)
+                wave.append(
+                    batch
+                )
 
                 offset += len(
                     batch.claims
@@ -258,28 +443,34 @@ class OptimizedVerificationAgent(
 
             wave_number += 1
 
-            execution.attempted_batches += (
-                len(wave)
+            execution.attempted_batches += len(
+                wave
+            )
+
+            wave_estimated_tokens = sum(
+                batch.estimated_tokens
+                for batch in wave
+            )
+
+            total_estimated_tokens += (
+                wave_estimated_tokens
             )
 
             logger.info(
                 "Verification wave started: "
                 "wave=%d batches=%d claims=%d "
-                "estimated_tokens=%d",
+                "estimated_tokens=%d "
+                "candidate_builds=%d",
                 wave_number,
                 len(wave),
                 sum(
                     len(batch.claims)
                     for batch in wave
                 ),
-                sum(
-                    batch.estimated_tokens
-                    for batch in wave
-                ),
+                wave_estimated_tokens,
+                planner.metrics.candidate_builds,
             )
 
-            # Bounded concurrency and cancellation-safe
-            # sibling task management.
             async with asyncio.TaskGroup() as group:
 
                 tasks = [
@@ -296,7 +487,8 @@ class OptimizedVerificationAgent(
                     )
                 ]
 
-            # Preserve deterministic merge order.
+            # Merge in original batch order, not task
+            # completion order, for deterministic output.
             for task in tasks:
 
                 result = task.result()
@@ -315,17 +507,18 @@ class OptimizedVerificationAgent(
 
                 logger.info(
                     "Verification batch completed: "
-                    "items=%d successful=%s "
-                    "duration_ms=%d error_type=%s",
+                    "items=%d verdicts=%d "
+                    "successful=%s duration_ms=%d "
+                    "error_type=%s",
                     len(result.batch.claims),
+                    len(result.verdicts),
                     result.successful,
                     result.duration_ms,
                     result.error_type,
                 )
 
-            # The next iteration reads the reconciled
-            # request budget. A failed batch cannot
-            # authorize any unverified finding.
+            # Actual request capacity is recalculated
+            # after all sibling reservations settle.
 
         missing = (
             len(claims)
@@ -365,8 +558,8 @@ class OptimizedVerificationAgent(
                     "semantic_coverage_incomplete",
                     (
                         f"{missing} claim(s) did not "
-                        "receive a valid semantic "
-                        "verdict and were withheld"
+                        "receive a valid semantic verdict "
+                        "and were withheld"
                     ),
                 )
             )
@@ -374,11 +567,13 @@ class OptimizedVerificationAgent(
         logger.info(
             "Concurrent semantic verification completed: "
             "claims=%d verdicts=%d "
-            "attempted_batches=%d "
-            "completed_batches=%d "
-            "failed_batches=%d "
-            "skipped_items=%d waves=%d "
-            "concurrency=%d duration_ms=%d",
+            "attempted_batches=%d completed_batches=%d "
+            "failed_batches=%d skipped_items=%d "
+            "waves=%d concurrency=%d "
+            "estimated_tokens=%d "
+            "candidate_builds=%d fast_path_hits=%d "
+            "binary_searches=%d planning_ms=%.2f "
+            "duration_ms=%d",
             len(claims),
             len(execution.verdicts),
             execution.attempted_batches,
@@ -387,11 +582,12 @@ class OptimizedVerificationAgent(
             execution.skipped_items,
             wave_number,
             concurrency,
-            int(
-                (
-                    time.perf_counter() - started
-                ) * 1000
-            ),
+            total_estimated_tokens,
+            planner.metrics.candidate_builds,
+            planner.metrics.fast_path_hits,
+            planner.metrics.binary_searches,
+            planner.metrics.duration_ms,
+            _elapsed_ms(started),
         )
 
         return execution
