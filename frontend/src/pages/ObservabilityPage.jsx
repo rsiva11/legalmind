@@ -1,3 +1,5 @@
+import TimeRangeFilter from "../components/TimeRangeFilter";
+import { DEFAULT_TIME_RANGE, timeRangeParams, timeRangeBounds } from "../utils/timeRange";
 
 import {
   useCallback,
@@ -55,7 +57,7 @@ import { useAuth } from "../context/AuthContext";
 const TRACE_PATTERN = /^[a-f0-9]{32}$/;
 
 const METRICS = [
-  ["api_requests", "API requests", Activity, "#ff7300"],
+  ["api_requests", "API requests", Activity, "#b8ff5d"],
   ["api_errors", "API errors", AlertCircle, "#ef4444"],
   ["api_error_rate", "API error rate", Gauge, "#ef4444", "rate"],
   ["llm_calls", "LLM requests", Cpu, "#8b5cf6"],
@@ -65,13 +67,13 @@ const METRICS = [
   ["total_prompt_tokens", "Input tokens", Database, "#0ea5e9"],
   ["total_completion_tokens", "Output tokens", Zap, "#8b5cf6"],
   ["retrieval_calls", "Retrieval calls", Search, "#14b8a6"],
-  ["agent_runs", "Agent executions", Workflow, "#ff7300"],
+  ["agent_runs", "Agent executions", Workflow, "#b8ff5d"],
   ["agent_failures", "Agent failures", XCircle, "#ef4444"],
   ["agent_failure_rate", "Agent failure rate", Gauge, "#ef4444", "rate"],
   ["verification_failures", "Verification failures", Fingerprint, "#d97706"],
   ["verification_failure_rate", "Verification failure rate", ShieldCheck, "#d97706", "rate"],
   ["low_retrieval_rate", "Low retrieval rate", Database, "#d97706", "rate"],
-  ["job_runs", "Workflows executed", Workflow, "#ff7300"],
+  ["job_runs", "Workflows executed", Workflow, "#b8ff5d"],
   ["job_completions", "Completed jobs", CheckCircle2, "#059669"],
   ["job_failures", "Failed jobs", XCircle, "#ef4444"],
   ["job_timeouts", "Timed-out jobs", Clock3, "#d97706"],
@@ -80,7 +82,7 @@ const METRICS = [
   ["job_avg_execution_ms", "Average job execution", Timer, "#0ea5e9", "duration"],
   ["job_p95_execution_ms", "P95 job execution", Gauge, "#8b5cf6", "duration"],
   ["job_avg_end_to_end_ms", "Average end-to-end time", Clock3, "#0ea5e9", "duration"],
-  ["workflow_runs", "Workflow spans", Network, "#ff7300"],
+  ["workflow_runs", "Workflow spans", Network, "#b8ff5d"],
   ["telemetry_named_spans", "Named trace spans", GitBranch, "#059669"],
   ["telemetry_unnamed_spans", "Unnamed trace spans", AlertTriangle, "#d97706"],
   ["telemetry_span_name_rate", "Trace naming coverage", Gauge, "#059669", "rate"],
@@ -246,7 +248,7 @@ function spanColor(span) {
     return "#fbbf24";
   }
 
-  return "#ff7300";
+  return "#b8ff5d";
 }
 
 function buildTraceModel(trace) {
@@ -1551,7 +1553,7 @@ function TraceExplorer({
   return (
     <section
       id="trace-explorer"
-      className="relative isolate scroll-mt-24 overflow-hidden rounded-[28px] border border-zinc-800 bg-[#09090b] p-5 text-white shadow-xl sm:p-7"
+      className="relative isolate scroll-mt-24 overflow-hidden rounded-[28px] border border-zinc-800 bg-[#142019] p-5 text-white shadow-xl sm:p-7"
     >
       <div
         aria-hidden="true"
@@ -1560,7 +1562,7 @@ function TraceExplorer({
 
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-4">
-          <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#ff7300] text-black">
+          <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#b8ff5d] text-black">
             <Network className="h-6 w-6" />
           </div>
 
@@ -1622,7 +1624,7 @@ function TraceExplorer({
         <button
           type="submit"
           disabled={searching}
-          className="flex items-center justify-center gap-2 rounded-xl bg-[#ff7300] px-5 py-3.5 text-xs font-extrabold text-black transition-colors hover:bg-orange-500 disabled:opacity-50"
+          className="flex items-center justify-center gap-2 rounded-xl bg-[#b8ff5d] px-5 py-3.5 text-xs font-extrabold text-black transition-colors hover:bg-orange-500 disabled:opacity-50"
         >
           {searching ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -1857,6 +1859,7 @@ function BrowserRequests({
 }
 
 function ObservabilityWorkspace() {
+  const [range, setRange] = useState(DEFAULT_TIME_RANGE);
   const [health, setHealth] =
     useState(null);
 
@@ -1924,6 +1927,7 @@ function ObservabilityWorkspace() {
 
     setLoading(true);
     setError("");
+    setTraces(null);
 
     try {
       const results =
@@ -1931,7 +1935,7 @@ function ObservabilityWorkspace() {
           getObsHealth(),
           getObsMetrics(),
           getObsAlerts(),
-          listObsTraces(30),
+          listObsTraces(30, range),
         ]);
 
       if (
@@ -2022,7 +2026,7 @@ function ObservabilityWorkspace() {
         }
       }
     }
-  }, [refreshBrowserLogs]);
+  }, [refreshBrowserLogs, range]);
 
   useEffect(() => {
     mounted.current = true;
@@ -2177,6 +2181,7 @@ function ObservabilityWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <TimeRangeFilter value={range} onChange={setRange} />
           <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs font-semibold text-slate-600">
             <input
               type="checkbox"
@@ -2210,6 +2215,7 @@ function ObservabilityWorkspace() {
           </button>
         </div>
       </header>
+      <p className="rounded-xl border border-slate-200 bg-white p-3 text-xs leading-6 text-slate-600">The selected range filters available trace records and browser activity. Server traces come from a bounded in-memory buffer, not complete historical telemetry. Health, runtime counters and active alerts are live snapshots and are not historical totals.</p>
 
       <div className="flex items-center gap-2 text-xs text-slate-500">
         <Clock3 className="h-4 w-4" />
@@ -2303,7 +2309,7 @@ function ObservabilityWorkspace() {
         />
 
         <BrowserRequests
-          logs={clientLogs}
+          logs={clientLogs.filter(log => { const { start, end } = timeRangeBounds(range); const at = Date.parse(log.at); return at >= Date.parse(start) && at < Date.parse(end); })}
           onSelect={inspect}
         />
       </div>
