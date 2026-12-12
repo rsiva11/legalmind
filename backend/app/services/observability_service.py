@@ -1,6 +1,9 @@
 """Application observability and diagnostic services."""
 
+from datetime import datetime
 from typing import Any
+
+from app.utils.date_window import date_window_query
 
 from app.config import get_settings
 from app.database.mongodb import get_database
@@ -47,7 +50,7 @@ class ObservabilityService:
 
         return prompt, tokens - prompt
 
-    async def costs(self) -> dict[str, Any]:
+    async def costs(self, window: tuple[datetime, datetime] | None = None) -> dict[str, Any]:
         """Return estimated LLM costs and token consumption."""
 
         settings = get_settings()
@@ -61,10 +64,13 @@ class ObservabilityService:
         historical_tokens = 0
         historical_calls = 0
 
+        query = {"status": "completed"}
+        if window is not None:
+            query.update(date_window_query("created_at", window))
         cursor = (
             db[settings.jobs_collection]
             .find(
-                {"status": "completed"},
+                query,
                 {
                     "_id": 1,
                     "workflow": 1,
@@ -73,8 +79,9 @@ class ObservabilityService:
                 },
             )
             .sort("created_at", -1)
-            .limit(50)
         )
+        if window is None:
+            cursor = cursor.limit(50)
 
         async for document in cursor:
             steps = (
@@ -127,7 +134,8 @@ class ObservabilityService:
                 self._estimate_tokens(job_tokens)
             )
 
-            recent_jobs.append({
+            if len(recent_jobs) < 10:
+                recent_jobs.append({
                 "job_id": document["_id"],
                 "workflow": document.get("workflow"),
                 "tokens": job_tokens,
@@ -145,12 +153,9 @@ class ObservabilityService:
             + stats.total_completion_tokens
         )
 
-        total_tokens = max(
-            historical_tokens,
-            live_tokens,
-        )
+        total_tokens = historical_tokens if window is not None else max(historical_tokens, live_tokens)
 
-        if live_tokens >= historical_tokens:
+        if window is None and live_tokens >= historical_tokens:
             estimated_prompt = stats.total_prompt_tokens
 
             estimated_completion = (
@@ -182,10 +187,10 @@ class ObservabilityService:
         return {
             "trace_id": get_current_trace_id(),
             "model": settings.groq_model,
-            "total_llm_calls": max(
-                historical_calls,
-                stats.llm_calls,
-            ),
+            "total_llm_calls": historical_calls if window is not None else max(historical_calls, stats.llm_calls),
+            "coverage": "completed_jobs_created_in_window" if window is not None else "legacy_snapshot",
+            "window_start": window[0].isoformat() if window else None,
+            "window_end": window[1].isoformat() if window else None,
             "prompt_tokens": estimated_prompt,
             "completion_tokens": estimated_completion,
             "total_tokens": total_tokens,
@@ -195,7 +200,8 @@ class ObservabilityService:
             "cost_by_model_usd": (
                 stats.cost_by_model
                 if (
-                    live_tokens >= historical_tokens
+                    window is None
+                    and live_tokens >= historical_tokens
                     and stats.cost_by_model
                 )
                 else {
@@ -231,10 +237,11 @@ class ObservabilityService:
     def list_traces(
         self,
         limit: int = 30,
+        window: tuple[datetime, datetime] | None = None,
     ):
         """Retrieve recent in-memory traces."""
 
-        return get_trace_buffer().list_traces(limit)
+        return get_trace_buffer().list_traces(limit, **({"start_ns": int(window[0].timestamp() * 1_000_000_000), "end_ns": int(window[1].timestamp() * 1_000_000_000)} if window else {}))
 
     @staticmethod
     def _safe_attributes(

@@ -1,3 +1,5 @@
+import TimeRangeFilter from "../components/TimeRangeFilter";
+import { DEFAULT_TIME_RANGE, timeRangeParams, timeRangeBounds } from "../utils/timeRange";
 
 import {
   useCallback,
@@ -46,7 +48,7 @@ const USD_INR =
     : null;
 
 const COLORS = [
-  "#ff7300",
+  "#b8ff5d",
   "#8b5cf6",
   "#0ea5e9",
   "#10b981",
@@ -312,7 +314,7 @@ function SectionHeading({
   icon: Icon,
   title,
   description,
-  color = "#ff7300",
+  color = "#b8ff5d",
 }) {
   return (
     <header className="flex items-start gap-3">
@@ -403,7 +405,7 @@ function CostHero({ costs, currency }) {
   ];
 
   return (
-    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#09090b] p-6 text-white shadow-xl sm:p-8">
+    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#142019] p-6 text-white shadow-xl sm:p-8">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -right-24 -top-24 -z-10 h-96 w-96 rounded-full bg-orange-500/15 blur-[100px]"
@@ -543,7 +545,7 @@ function TokenDistribution({ costs }) {
                       cy="60"
                       r="48"
                       fill="none"
-                      stroke="#ff7300"
+                      stroke="#b8ff5d"
                       strokeWidth="13"
                       strokeDasharray={`${inputLength} ${circumference}`}
                       transform="rotate(-90 60 60)"
@@ -587,7 +589,7 @@ function TokenDistribution({ costs }) {
                   label: "Input tokens",
                   value: input,
                   share: inputShare,
-                  color: "#ff7300",
+                  color: "#b8ff5d",
                 },
                 {
                   label: "Output tokens",
@@ -692,7 +694,7 @@ function AgentCosts({
               onClick={() => setMode(id)}
               className={`rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
                 mode === id
-                  ? "bg-black text-[#ff7300] shadow-sm"
+                  ? "bg-black text-[#b8ff5d] shadow-sm"
                   : "text-slate-500 hover:text-black"
               }`}
             >
@@ -1463,6 +1465,7 @@ function CostSkeleton() {
 }
 
 function CostWorkspace() {
+  const [range, setRange] = useState(DEFAULT_TIME_RANGE);
   const [costs, setCosts] = useState(null);
 
   const [currency, setCurrency] =
@@ -1490,9 +1493,10 @@ function CostWorkspace() {
 
     setLoading(true);
     setError("");
+    setCosts(null);
 
     try {
-      const response = await getObsCosts();
+      const response = await getObsCosts(range);
 
       if (
         !mounted.current ||
@@ -1511,6 +1515,7 @@ function CostWorkspace() {
         );
       }
 
+      if (response.coverage !== "completed_jobs_created_in_window") throw new Error("The server does not support historical cost filtering.");
       setCosts(response);
       setLastRefresh(new Date());
     } catch (err) {
@@ -1533,7 +1538,7 @@ function CostWorkspace() {
         }
       }
     }
-  }, []);
+  }, [range]);
 
   useEffect(() => {
     mounted.current = true;
@@ -1583,6 +1588,7 @@ function CostWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <TimeRangeFilter value={range} onChange={setRange} />
           <div className="flex rounded-xl border border-slate-200 bg-white p-1">
             {[
               ["INR", IndianRupee],
@@ -1603,7 +1609,7 @@ function CostWorkspace() {
                 onClick={() => setCurrency(id)}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                   currency === id
-                    ? "bg-black text-[#ff7300]"
+                    ? "bg-black text-[#b8ff5d]"
                     : "text-slate-500 hover:text-black"
                 }`}
               >
@@ -1631,6 +1637,7 @@ function CostWorkspace() {
           </button>
         </div>
       </header>
+      <p className="text-xs text-slate-600">Historical estimates cover recorded completed jobs created in the selected UTC window. Failed, in-flight and unrecorded calls are excluded; model prices and token splits are estimated. The job table shows only the latest returned records.</p>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -1721,7 +1728,7 @@ function CostWorkspace() {
                 costs.prompt_tokens
               )}
               description="Model prompt consumption"
-              color="#ff7300"
+              color="#b8ff5d"
             />
 
             <MetricCard

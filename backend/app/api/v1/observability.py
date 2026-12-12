@@ -1,6 +1,9 @@
 
 """Administrator-only observability API routes."""
 
+from datetime import datetime
+
+from app.utils.date_window import get_date_window
 from fastapi import (
     APIRouter,
     Depends,
@@ -78,6 +81,7 @@ async def observability_metrics(
 @router.get("/costs")
 async def observability_costs(
     response: Response,
+    window: tuple[datetime, datetime] | None = Depends(get_date_window),
     actor: Actor = Depends(
         require_role(ADMIN)
     ),
@@ -86,9 +90,7 @@ async def observability_costs(
     ),
 ):
 
-    return await controller.costs(
-        response
-    )
+    return await controller.costs(response, window=window)
 
 
 @router.get(
@@ -129,6 +131,7 @@ async def observability_trace(
 @router.get("/traces")
 async def list_recent_traces(
     response: Response,
+    window: tuple[datetime, datetime] | None = Depends(get_date_window),
     limit: int = Query(
         30,
         ge=1,
@@ -145,6 +148,7 @@ async def list_recent_traces(
     return await controller.list_traces(
         response,
         limit,
+        window=window,
     )
 
 

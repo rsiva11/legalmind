@@ -1,6 +1,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -9,6 +10,7 @@ import {
   NavLink,
   Outlet,
   useLocation,
+  useNavigationType,
 } from "react-router-dom";
 
 import {
@@ -103,6 +105,7 @@ function NavigationGroup({
   items,
   collapsed,
   onNavigate,
+  conversationSlot,
 }) {
   return (
     <section className="space-y-1">
@@ -118,13 +121,14 @@ function NavigationGroup({
 
       {items.map(
         ({ to, label, icon: Icon }) => (
+          <div key={to}>
           <NavLink
-            key={to}
             to={to}
             end={to === "/"}
-            onClick={onNavigate}
+            onClick={() => { if (to === "/chat" && collapsed) onNavigate(to); else onNavigate(); }}
             title={collapsed ? label : undefined}
             aria-label={label}
+            aria-expanded={to === "/chat" ? Boolean(conversationSlot) : undefined}
             className={({ isActive }) =>
               [
                 "group relative flex min-h-11 items-center",
@@ -134,7 +138,7 @@ function NavigationGroup({
                   ? "justify-center"
                   : "",
                 isActive
-                  ? "bg-[#ff7300] font-bold text-black shadow-lg shadow-orange-500/15"
+                  ? "bg-[#b8ff5d] font-bold text-black shadow-lg shadow-orange-500/15"
                   : "text-zinc-300 hover:bg-white/10 hover:text-white",
               ].join(" ")
             }
@@ -151,6 +155,8 @@ function NavigationGroup({
               </>
             )}
           </NavLink>
+          {to === "/chat" && conversationSlot}
+          </div>
         )
       )}
     </section>
@@ -165,6 +171,43 @@ export default function Layout() {
   } = useAuth();
 
   const location = useLocation();
+  const navigationType = useNavigationType();
+  const isChat = location.pathname === "/chat";
+  const [conversationHost, setConversationHost] = useState(null);
+  const rememberedConversation = useRef(null);
+  const scrollPositions = useRef(new Map());
+  const previousLocation = useRef(null);
+  const contentRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const previous = previousLocation.current;
+    previousLocation.current = location;
+    if (previous && previous.pathname === location.pathname && !location.hash && navigationType !== "POP") return;
+    const position = navigationType === "POP" ? scrollPositions.current.get(location.key) || 0 : 0;
+    const restore = () => {
+      if (location.hash) {
+        let id;
+        try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+        const target = document.getElementById(id);
+        if (target) { target.scrollIntoView({ behavior: "instant" }); return; }
+      }
+      window.scrollTo({ top: position, behavior: "instant" });
+    };
+    restore();
+    if (previous && previous.pathname !== location.pathname && !location.hash) contentRef.current?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
+  }, [location, navigationType]);
+
+  useEffect(() => {
+    const record = () => {
+      scrollPositions.current.set(location.key, window.scrollY);
+      if (scrollPositions.current.size > 100) scrollPositions.current.delete(scrollPositions.current.keys().next().value);
+    };
+    window.addEventListener("scroll", record, { passive: true });
+    return () => window.removeEventListener("scroll", record);
+  }, [location.key]);
+
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -233,7 +276,7 @@ export default function Layout() {
       if (event.key === "Tab") {
         const focusable = Array.from(
           sidebar.current?.querySelectorAll(
-            'a[href], button:not([disabled])'
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
           ) || []
         ).filter(
           (element) => element.getClientRects().length > 0
@@ -300,8 +343,9 @@ export default function Layout() {
     };
   }, []);
 
-  function closeNavigation() {
+  function closeNavigation(to) {
     setMobileOpen(false);
+    if (to === "/chat") setCollapsed(false);
   }
 
   async function copyTrace() {
@@ -326,7 +370,7 @@ export default function Layout() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] lg:flex">
+    <div className={`lm-app-shell ${isChat ? "lm-app-shell-chat" : ""}`}>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] lm-btn-primary"
@@ -348,7 +392,7 @@ export default function Layout() {
         id="main-navigation"
         className={[
           "fixed inset-y-0 left-0 z-50",
-          "flex w-[272px] flex-col bg-[#09090b]",
+          "flex w-[272px] flex-col bg-[#142019]",
           "text-white shadow-2xl",
           "transition-[width,transform,visibility] duration-300",
           "lg:sticky lg:top-0 lg:h-screen",
@@ -368,7 +412,7 @@ export default function Layout() {
             className="flex min-w-0 flex-1 items-center gap-3"
             aria-label="LegalMind dashboard"
           >
-            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#ff7300] text-black shadow-lg shadow-orange-500/20">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#b8ff5d] text-black shadow-lg shadow-orange-500/20">
               <Scale className="h-6 w-6" />
             </div>
 
@@ -380,7 +424,7 @@ export default function Layout() {
               }
             >
               <div className="text-xl font-black tracking-tight">
-                Legal<span className="text-[#ff7300]">Mind</span>
+                Legal<span className="text-[#b8ff5d]">Mind</span>
               </div>
 
               <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-widest text-zinc-400">
@@ -427,6 +471,7 @@ export default function Layout() {
           </div>
 
           <NavigationGroup
+            conversationSlot={isChat && (!collapsed || mobileOpen) ? <div ref={setConversationHost} className="lm-conversation-slot" /> : null}
             title="Workspace"
             items={WORKSPACE}
             collapsed={collapsed && !mobileOpen}
@@ -445,7 +490,7 @@ export default function Layout() {
 
         <div className="shrink-0 border-t border-white/10 p-3">
           <div className="flex items-center gap-3 rounded-2xl bg-white/5 p-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-orange-400 to-[#ff7300] text-sm font-black text-black">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-orange-400 to-[#b8ff5d] text-sm font-black text-black">
               {initials}
             </div>
 
@@ -487,8 +532,8 @@ export default function Layout() {
         </div>
       </aside>
 
-      <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex h-[76px] items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-xl sm:px-7">
+      <div className="lm-workspace">
+        <header className="sticky top-0 z-30 flex h-[64px] shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-xl sm:px-7">
           <div className="flex min-w-0 items-center gap-3">
             <button
               ref={menuButton}
@@ -573,16 +618,18 @@ export default function Layout() {
 
         <main
           id="main-content"
-          className="mx-auto min-w-0 max-w-[1600px] p-4 sm:p-6 xl:p-8"
+          ref={contentRef}
+          tabIndex={-1}
+          className={isChat ? "lm-main lm-main-chat" : "lm-main"}
         >
           <div
             key={location.pathname}
-            className="animate-page-in"
+            className={isChat ? "lm-chat-outlet" : "animate-page-in"}
           >
-            <Outlet />
+            <Outlet context={{ conversationHost, rememberedConversation, closeNavigation, openConversationNavigation: () => { setCollapsed(false); if (window.matchMedia("(max-width: 1023px)").matches) setMobileOpen(true); } }} />
           </div>
 
-          <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 py-5 text-[11px] text-slate-500">
+          {!isChat && <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500">
             <span>
               © {new Date().getFullYear()} LegalMind
             </span>
@@ -590,7 +637,7 @@ export default function Layout() {
             <span>
               AI-assisted legal intelligence · Human oversight
             </span>
-          </footer>
+          </footer>}
         </main>
       </div>
     </div>

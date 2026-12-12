@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 import uuid
 from typing import Any, Protocol
@@ -17,7 +18,8 @@ logger = logging.getLogger(__name__)
 class AuditStore(Protocol):
     async def create(self, doc: dict) -> None: ...
     async def list_events(
-        self, *, action: str | None = None, resource_id: str | None = None, limit: int = 50
+        self, *, action: str | None = None, resource_id: str | None = None, limit: int = 50,
+        window: tuple[datetime, datetime] | None = None
     ) -> list[dict]: ...
 
 
@@ -60,6 +62,7 @@ class AuditService:
         action: str | None = None,
         resource_id: str | None = None,
         limit: int = 50,
+        window: tuple[datetime, datetime] | None = None,
     ) -> list[AuditEvent]:
-        docs = await self._store.list_events(action=action, resource_id=resource_id, limit=limit)
+        docs = await self._store.list_events(action=action, resource_id=resource_id, limit=limit, **({"window": window} if window is not None else {}))
         return [AuditEvent.model_validate(d) for d in docs]

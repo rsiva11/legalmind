@@ -17,6 +17,7 @@ import {
   Fingerprint,
   GitBranch,
   Layers3,
+  Loader2,
   Scale,
   Shield,
   ShieldAlert,
@@ -31,7 +32,7 @@ const AGENTS = {
     description:
       "Contract facts, clauses and obligations",
     icon: FileSearch,
-    color: "#ff7300",
+    color: "#b8ff5d",
   },
 
   research: {
@@ -106,14 +107,6 @@ const AGENTS = {
     color: "#34d399",
   },
 };
-
-const FULL_ANALYSIS_STAGES = [
-  ["contract"],
-  ["research", "risk", "compliance"],
-  ["verification"],
-  ["verified_evaluation"],
-  ["summary"],
-];
 
 function humanize(value) {
   return String(value ?? "Unknown")
@@ -270,7 +263,7 @@ function SectionHeading({
   icon: Icon,
   title,
   description,
-  color = "#ff7300",
+  color = "#b8ff5d",
 }) {
   return (
     <div className="flex items-start gap-3">
@@ -299,222 +292,55 @@ function SectionHeading({
   );
 }
 
-function AgentCard({
-  step,
-  index,
-}) {
-  const agent = getAgent(step.agent);
-  const status = getStatus(step.status);
-
-  const AgentIcon = agent.icon;
-  const StatusIcon = status.icon;
-
-  return (
-    <article
-      className="relative min-w-0 overflow-hidden rounded-2xl border bg-[#18181b] p-4 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg motion-safe:animate-page-in motion-reduce:transform-none motion-reduce:transition-none"
-      style={{
-        borderColor:
-          step.status === "failed"
-            ? "#7f1d1d"
-            : `${agent.color}45`,
-        animationDelay:
-          `${Math.min(index * 60, 360)}ms`,
-      }}
-    >
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-[2px]"
-        style={{
-          background:
-            `linear-gradient(90deg, transparent, ${agent.color}, transparent)`,
-        }}
-      />
-
-      <div className="flex items-start justify-between gap-2">
-        <div
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-xl"
-          style={{
-            backgroundColor:
-              `${agent.color}18`,
-            color: agent.color,
-          }}
-        >
-          <AgentIcon className="h-5 w-5" />
-        </div>
-
-        <StatusIcon
-          className="h-4 w-4 shrink-0"
-          style={{ color: status.color }}
-          aria-label={status.label}
-        />
-      </div>
-
-      <h4 className="mt-4 break-words text-sm font-bold capitalize text-white">
-        {agent.label}
-      </h4>
-
-      <p className="mt-1 min-h-[32px] text-[11px] leading-relaxed text-zinc-400">
-        {agent.description}
-      </p>
-
-      <div
-        className="mt-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[10px] font-bold"
-        style={{
-          color: status.color,
-          backgroundColor:
-            `${status.color}15`,
-        }}
-      >
-        <span className="h-1.5 w-1.5 rounded-full bg-current" />
-
-        {status.label}
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-2 border-t border-white/10 pt-3">
-        <div>
-          <p className="text-xs font-bold text-white tabular-nums">
-            {formatDuration(step.duration_ms)}
-          </p>
-
-          <p className="mt-1 text-[10px] text-zinc-400">
-            Duration
-          </p>
-        </div>
-
-        <div>
-          <p className="text-xs font-bold text-white tabular-nums">
-            {formatNumber(step.tokens)}
-          </p>
-
-          <p className="mt-1 text-[10px] text-zinc-400">
-            Tokens
-          </p>
-        </div>
-      </div>
-
-      {step.error_type && (
-        <p className="mt-3 break-words rounded-lg bg-red-500/10 p-2 text-[11px] text-red-300">
-          {step.error_type}
-        </p>
-      )}
-    </article>
-  );
+function executionState(status) {
+  if (status === "ok" || status === "completed") return { label: "Completed", icon: CheckCircle2, state: "completed" };
+  if (status === "failed") return { label: "Failed", icon: XCircle, state: "failed" };
+  if (status === "running") return { label: "Running", icon: Loader2, state: "running" };
+  if (status === "pending" || status === "queued") return { label: "Pending", icon: Clock3, state: "pending" };
+  if (status === "skipped") return { label: "Skipped", icon: AlertCircle, state: "skipped" };
+  return { label: "Unavailable", icon: AlertCircle, state: "unknown" };
 }
 
-function StageConnector() {
-  return (
-    <div
-      aria-hidden="true"
-      className="flex h-9 justify-center"
-    >
-      <div className="relative h-full w-px bg-gradient-to-b from-orange-500/20 via-orange-500 to-orange-500/20">
-        <div className="absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-[#ff7300] shadow-[0_0_12px_#ff7300]" />
+export function ExecutionNodes({ steps = [], running = false }) {
+  const records = Array.isArray(steps) ? steps.filter(step => step && typeof step.agent === "string") : [];
+  if (!records.length) {
+    return running ? (
+      <div className="lm-overall-progress" role="status" aria-live="polite">
+        <span className="lm-execution-node" data-state="running"><Loader2 className="h-6 w-6 motion-safe:animate-spin" aria-hidden="true" /></span>
+        <div><p className="font-semibold">Analysis processing</p><p className="mt-1 text-xs">Individual agent progress is not available from the server while this job is running.</p></div>
       </div>
+    ) : <p className="mt-5 text-xs">No agent execution records available.</p>;
+  }
+  return (
+    <div className="lm-pipeline-scroll" tabIndex={0} aria-label="Recorded agent execution, scroll horizontally for more">
+      <ol className="lm-execution-nodes" aria-live="polite">
+        {records.map((step, index) => {
+          const status = executionState(step.status);
+          const AgentIcon = getAgent(step.agent).icon;
+          const StatusIcon = status.icon;
+          return (
+            <li className="lm-execution-item" key={step.agent + ":" + index} data-state={status.state}>
+              <span className="lm-execution-node" data-state={status.state}>
+                {status.state === "pending" ? <AgentIcon className="h-6 w-6" aria-hidden="true" /> : <StatusIcon className={"h-6 w-6 " + (status.state === "running" ? "motion-safe:animate-spin" : "")} aria-hidden="true" />}
+              </span>
+              <p className="mt-3 break-words text-sm font-bold">{getAgent(step.agent).label}</p>
+              <p className="mt-1 text-xs">{status.label}</p>
+              {numeric(step.duration_ms) !== null && <p className="mt-1 text-xs opacity-75">{formatDuration(step.duration_ms)}</p>}
+              {step.error_type && <p className="mt-1 break-words text-xs text-red-400">{step.error_type}</p>}
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
 
 function AgentTopology({ steps }) {
-  const indexedSteps = steps.map(
-    (step, index) => ({
-      ...step,
-      recordIndex: index,
-    })
-  );
-
-  const isFullAnalysis =
-    indexedSteps.some(
-      (step) => step.agent === "contract"
-    );
-
-  const knownAgents = new Set(
-    FULL_ANALYSIS_STAGES.flat()
-  );
-
-  const stages = isFullAnalysis
-    ? FULL_ANALYSIS_STAGES.map(
-        (names) =>
-          indexedSteps.filter(
-            (step) =>
-              names.includes(step.agent)
-          )
-      ).filter((stage) => stage.length > 0)
-    : indexedSteps.map((step) => [step]);
-
-  const additionalSteps = isFullAnalysis
-    ? indexedSteps.filter(
-        (step) => !knownAgents.has(step.agent)
-      )
-    : [];
-
   return (
     <section className="rounded-2xl border border-white/10 bg-black/20 p-4 sm:p-6">
-      <SectionHeading
-        icon={Workflow}
-        title="Agent execution topology"
-        description={
-          isFullAnalysis
-            ? "Logical workflow stages populated from recorded agent results."
-            : "Recorded workflow execution steps."
-        }
-      />
-
-      {steps.length === 0 ? (
-        <p className="mt-6 rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-zinc-400">
-          No agent execution records available.
-        </p>
-      ) : (
-        <div className="mx-auto mt-7 max-w-4xl">
-          {stages.map((stage, stageIndex) => (
-            <div key={stageIndex}>
-              {stageIndex > 0 && (
-                <StageConnector />
-              )}
-
-              <div
-                className={`grid gap-3 ${
-                  stage.length === 1
-                    ? "mx-auto max-w-sm grid-cols-1"
-                    : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
-                }`}
-              >
-                {stage.map((step) => (
-                  <AgentCard
-                    key={step.recordIndex}
-                    step={step}
-                    index={step.recordIndex}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
-
-          {additionalSteps.length > 0 && (
-            <div className="mt-7 border-t border-white/10 pt-5">
-              <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                Additional recorded steps
-              </h4>
-
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {additionalSteps.map((step) => (
-                  <AgentCard
-                    key={step.recordIndex}
-                    step={step}
-                    index={step.recordIndex}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      <p className="mt-6 text-[11px] leading-relaxed text-zinc-400">
-        This diagram represents logical workflow
-        stages, not timestamp-based span relationships.
-        Actual distributed traces are available
-        through the observability workspace.
-      </p>
+      <SectionHeading icon={Workflow} title="Agent execution records" description="Actual server-reported outcomes; concurrent stages may overlap." />
+      <ExecutionNodes steps={steps} />
+      <p className="mt-4 text-xs leading-relaxed text-zinc-400">Connectors indicate display order, not verified execution dependencies. See the distributed trace for timing and span relationships.</p>
     </section>
   );
 }
@@ -1022,7 +848,7 @@ export default function OrchestrationPipeline({
       value: formatDuration(
         orchestration.duration_ms
       ),
-      color: "#ff7300",
+      color: "#b8ff5d",
       description: "Server-reported workflow duration",
     },
     {
@@ -1055,7 +881,7 @@ export default function OrchestrationPipeline({
   ];
 
   return (
-    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#09090b] text-white shadow-xl motion-safe:animate-page-in">
+    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#142019] text-white shadow-xl motion-safe:animate-page-in">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -right-24 -top-24 -z-10 h-80 w-80 rounded-full bg-orange-500/10 blur-[100px]"
@@ -1069,7 +895,7 @@ export default function OrchestrationPipeline({
       <div className="space-y-6 p-5 sm:p-7">
         <header className="flex flex-wrap items-start justify-between gap-5">
           <div className="flex min-w-0 items-start gap-4">
-            <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-[#ff7300] text-black shadow-lg shadow-orange-500/20">
+            <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-[#b8ff5d] text-black shadow-lg shadow-orange-500/20">
               <Cpu
                 className="h-7 w-7"
                 strokeWidth={1.8}

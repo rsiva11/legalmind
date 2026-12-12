@@ -42,7 +42,7 @@ const CONTROLS = [
     title: "Identity and authorization",
     category: "Access control",
     icon: KeyRound,
-    color: "#ff7300",
+    color: "#b8ff5d",
     description:
       "JWT authentication with user and administrator roles. Administrative operations require backend authorization.",
   },
@@ -209,7 +209,7 @@ function GovernanceMetric({
 
 function SecurityHero() {
   return (
-    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#09090b] p-6 text-white shadow-xl sm:p-8">
+    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#142019] p-6 text-white shadow-xl sm:p-8">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -right-20 -top-20 -z-10 h-80 w-80 rounded-full bg-orange-500/15 blur-[100px]"

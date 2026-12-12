@@ -38,7 +38,7 @@ import {
   downloadReportMarkdown,
 } from "../api/analysis";
 
-import OrchestrationPipeline from "./OrchestrationPipeline";
+import OrchestrationPipeline, { ExecutionNodes } from "./OrchestrationPipeline";
 
 
 /* -------------------------------------------------------------------------- */
@@ -987,6 +987,7 @@ function StatusPanel({
             </p>
           </div>
         </div>
+        <ExecutionNodes steps={result?.orchestration?.steps} running />
       </div>
     );
   }
@@ -2159,7 +2160,7 @@ function ReportNavigation({
               aria-hidden="true"
               className={`h-4 w-4 ${
                 selected
-                  ? "text-[#ff7300]"
+                  ? "text-[#b8ff5d]"
                   : "text-slate-500"
               }`}
             />

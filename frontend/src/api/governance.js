@@ -1,5 +1,6 @@
 
 import { apiRequest } from "./client";
+import { timeRangeParams } from "../utils/timeRange";
 
 // Review management
 export const getReviewQueue = () => apiRequest("/api/v1/review/queue");
@@ -51,12 +52,15 @@ export const getObsAlerts = () =>
 export const getObsTrace = () =>
   apiRequest("/api/v1/observability/trace");
 
-export const getObsCosts = () =>
-  apiRequest("/api/v1/observability/costs");
+export const getObsCosts = (range) =>
+  apiRequest(`/api/v1/observability/costs${range ? `?${timeRangeParams(range)}` : ""}`);
 
 // NEW: List recent OpenTelemetry traces
-export const listObsTraces = (limit = 30) =>
-  apiRequest(`/api/v1/observability/traces?limit=${limit}`);
+export const listObsTraces = (limit = 30, range) => {
+  const params = range ? timeRangeParams(range) : new URLSearchParams();
+  params.set("limit", String(limit));
+  return apiRequest(`/api/v1/observability/traces?${params}`);
+};
 
 // NEW: Get detailed trace waterfall
 export const getObsTraceDetail = (traceId) =>

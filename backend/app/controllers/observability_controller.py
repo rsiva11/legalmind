@@ -1,6 +1,7 @@
 
 """Administrator observability request controllers."""
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException, Response
@@ -69,11 +70,12 @@ class ObservabilityController:
     async def costs(
         self,
         response: Response,
+        window: tuple[datetime, datetime] | None = None,
     ) -> dict[str, Any]:
 
         self._protect(response)
 
-        return await self._observability.costs()
+        return await self._observability.costs(**({"window": window} if window is not None else {}))
 
     async def alerts(
         self,
@@ -97,12 +99,13 @@ class ObservabilityController:
         self,
         response: Response,
         limit: int,
+        window: tuple[datetime, datetime] | None = None,
     ):
 
         self._protect(response)
 
         return self._observability.list_traces(
-            limit
+            limit, **({"window": window} if window is not None else {})
         )
 
     async def trace_waterfall(

@@ -211,7 +211,7 @@ function StatusBadge({ active }) {
 
 function UserHero() {
   return (
-    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#09090b] p-6 text-white shadow-xl sm:p-8">
+    <section className="relative isolate overflow-hidden rounded-[28px] border border-zinc-800 bg-[#142019] p-6 text-white shadow-xl sm:p-8">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -right-24 -top-24 -z-10 h-96 w-96 rounded-full bg-orange-500/15 blur-[100px]"
@@ -1038,7 +1038,7 @@ function UserWorkspace({ currentUser }) {
           value={stats?.total}
           description="Current account directory sample"
           icon={Users}
-          color="#ff7300"
+          color="#b8ff5d"
         />
 
         <MetricCard

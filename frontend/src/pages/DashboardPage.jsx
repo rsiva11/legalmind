@@ -157,7 +157,7 @@ function Hero({ firstName }) {
 
         <h2 className="mt-5 text-3xl font-black leading-tight sm:text-4xl xl:text-5xl">
           Make every
-          <span className="block text-[#ff7300]">
+          <span className="block text-[#b8ff5d]">
             contract count.
           </span>
         </h2>
@@ -199,7 +199,7 @@ function Hero({ firstName }) {
 
         <div className="absolute inset-16 rounded-full bg-orange-500/10 blur-2xl" />
 
-        <div className="animate-float-slow grid h-28 w-28 place-items-center rounded-[32px] border border-orange-400/50 bg-gradient-to-br from-orange-400 to-[#ff7300] text-black shadow-2xl shadow-orange-500/30">
+        <div className="animate-float-slow grid h-28 w-28 place-items-center rounded-[32px] border border-orange-400/50 bg-gradient-to-br from-orange-400 to-[#b8ff5d] text-black shadow-2xl shadow-orange-500/30">
           <Scale className="h-14 w-14" strokeWidth={1.6} />
         </div>
 

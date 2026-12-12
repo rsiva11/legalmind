@@ -1,5 +1,7 @@
 """Audit event retrieval controller."""
 
+from datetime import datetime
+
 from fastapi import HTTPException, status
 
 from app.models.audit import AuditEvent
@@ -21,6 +23,7 @@ class AuditController:
         action: str | None = None,
         resource_id: str | None = None,
         limit: int = 50,
+        window: tuple[datetime, datetime] | None = None,
     ) -> list[AuditEvent]:
         """Retrieve audit events using validated filters."""
 
@@ -36,4 +39,5 @@ class AuditController:
             action=action,
             resource_id=resource_id,
             limit=limit,
+            **({"window": window} if window is not None else {}),
         )

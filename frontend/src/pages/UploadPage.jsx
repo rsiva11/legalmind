@@ -129,7 +129,7 @@ function WorkflowBanner() {
 
         <h2 className="mt-4 text-2xl font-black sm:text-3xl">
           From document to
-          <span className="text-[#ff7300]">
+          <span className="text-[#b8ff5d]">
             {" "}intelligence.
           </span>
         </h2>
@@ -149,7 +149,7 @@ function WorkflowBanner() {
                 <div
                   className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl text-sm font-black ${
                     index === 0
-                      ? "bg-[#ff7300] text-black"
+                      ? "bg-[#b8ff5d] text-black"
                       : "bg-white/10 text-zinc-300"
                   }`}
                 >
@@ -344,7 +344,7 @@ function ProcessingStatus({
                     complete
                       ? "bg-emerald-500 text-white"
                       : active
-                        ? "bg-[#ff7300] text-black lm-glow-pulse"
+                        ? "bg-[#b8ff5d] text-black lm-glow-pulse"
                         : "bg-slate-200 text-slate-500"
                   }`}
                 >
@@ -394,7 +394,7 @@ function ProcessingStatus({
               className="h-full w-full rounded-full"
               style={{
                 background:
-                  "linear-gradient(90deg, #fed7aa 20%, #ff7300 50%, #fed7aa 80%)",
+                  "linear-gradient(90deg, #d6f7ae 20%, #b8ff5d 50%, #d6f7ae 80%)",
                 backgroundSize: "200% 100%",
                 animation:
                   "shimmer 1.8s linear infinite",
