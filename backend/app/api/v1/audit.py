@@ -6,6 +6,9 @@ from fastapi import (
     Query,
 )
 
+from datetime import datetime
+
+from app.utils.date_window import get_date_window
 from app.controllers.audit_controller import AuditController
 from app.core.roles import ADMIN
 from app.core.security import Actor, require_role
@@ -36,6 +39,7 @@ async def list_audit_events(
         ge=1,
         le=200,
     ),
+    window: tuple[datetime, datetime] | None = Depends(get_date_window),
     actor: Actor = Depends(require_role(ADMIN)),
     audit: AuditService | None = Depends(
         get_audit_service,
@@ -47,4 +51,5 @@ async def list_audit_events(
         action=action,
         resource_id=resource_id,
         limit=limit,
+        window=window,
     )
