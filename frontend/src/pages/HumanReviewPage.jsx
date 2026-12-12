@@ -1572,20 +1572,34 @@ function ReviewWorkspace({ accountId }) {
 
               <ReviewReasons review={review} />
 
-              <Findings detail={selected} />
-
-              <EvidenceInspection
-                detail={selected}
-              />
-
-              <DecisionPanel
-                key={review.review_id}
-                detail={selected}
-                accountId={accountId}
-                busy={busy}
-                onDecision={handleDecision}
-                onEscalate={handleEscalate}
-              />
+              <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+                <div className="space-y-4 min-w-0">
+                  <section className="lm-card p-5">
+                    <h2 className="text-lg font-bold">Review checklist</h2>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">Inspect the proposed findings and supporting evidence before confirming the release decision.</p>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <a href="#review-findings" className="lm-btn-secondary">View findings</a>
+                      <a href="#review-evidence" className="lm-btn-secondary">Inspect evidence</a>
+                    </div>
+                  </section>
+                  <DecisionPanel
+                    key={review.review_id}
+                    detail={selected}
+                    accountId={accountId}
+                    busy={busy}
+                    onDecision={handleDecision}
+                    onEscalate={handleEscalate}
+                  />
+                </div>
+                <div className="min-w-0 space-y-5">
+                  <div id="review-findings" className="scroll-mt-24">
+                    <Findings detail={selected} />
+                  </div>
+                  <div id="review-evidence" className="scroll-mt-24">
+                    <EvidenceInspection detail={selected} />
+                  </div>
+                </div>
+              </div>
 
               <ReviewHistory review={review} />
 
