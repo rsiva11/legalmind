@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/app/
+!backend/app/**
+!deployment/
+!deployment/requirements.demo.txt
+**/.env
+**/.env.*
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/

@@ -1,0 +1,130 @@
+
+# LegalMind Docker demonstration deployment.
+# Localhost only. Do not expose directly to the internet.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.demo.backend
+      args:
+        PYTHON_IMAGE: "python:3.14-slim"
+        TORCH_VERSION: "2.15.0"
+
+    env_file:
+      - ./backend/.env
+
+    environment:
+      APP_ENV: testing
+      ENABLE_DEV_ENDPOINTS: "false"
+      DEV_USER_API_KEY: ""
+      DEV_REVIEWER_API_KEY: ""
+
+      UPLOAD_DIR: /opt/legalmind/backend/uploads
+      POLICIES_DIR: /opt/legalmind/data/company_policies
+      RISK_RULES_DIR: /opt/legalmind/data/risk_rules
+      RULE_REGISTRY_DIR: /opt/legalmind/data/rule_registry
+      KNOWLEDGE_DIR: /opt/legalmind/data/legal_knowledge
+
+      OTEL_ENABLED: "true"
+      OTEL_PROMETHEUS_ENABLED: "true"
+      OTEL_OTLP_ENDPOINT: http://jaeger:4318
+      JAEGER_QUERY_URL: http://jaeger:16686
+
+    volumes:
+      - type: bind
+        source: ${LM_DEMO_UPLOAD_DIR:-./backend/uploads}
+        target: /opt/legalmind/backend/uploads
+
+      - ./data/company_policies:/opt/legalmind/data/company_policies:ro
+      - ./data/risk_rules:/opt/legalmind/data/risk_rules:ro
+      - ./data/rule_registry:/opt/legalmind/data/rule_registry:ro
+      - ./data/legal_knowledge:/opt/legalmind/data/legal_knowledge:ro
+
+      - model-cache:/home/legalmind/.cache/huggingface
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    depends_on:
+      jaeger:
+        condition: service_started
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).close()"
+        ]
+      interval: 15s
+      timeout: 8s
+      retries: 10
+      start_period: 90s
+
+    stop_grace_period: 120s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.demo.frontend
+
+    ports:
+      - "127.0.0.1:8080:80"
+
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1/"
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      SPAN_STORAGE_TYPE: memory
+
+    ports:
+      - "127.0.0.1:16688:16686"
+
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+
+    volumes:
+      - ./deployment/monitoring/prometheus.demo.yml:/etc/prometheus/prometheus.yml:ro
+      - demo-prometheus-data:/prometheus
+
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    restart: unless-stopped
+
+volumes:
+  model-cache:
+  demo-jaeger-data:
+  demo-prometheus-data:

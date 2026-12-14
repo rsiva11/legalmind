@@ -1,0 +1,12 @@
+**
+!frontend/
+!frontend/**
+!deployment/
+!deployment/nginx.demo.conf
+**/.env
+**/.env.*
+**/node_modules/
+**/dist/
+**/.git/
+**/.npmrc
+**/tests/
