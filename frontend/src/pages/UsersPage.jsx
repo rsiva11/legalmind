@@ -14,6 +14,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Eye,
+  EyeOff,
   KeyRound,
   LockKeyhole,
   Mail,
@@ -637,6 +639,43 @@ function AccountDialog({
   );
 }
 
+function PasswordField({ id, label, value, onChange }) {
+  const [visible, setVisible] = useState(false);
+  const Icon = visible ? EyeOff : Eye;
+
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-semibold">
+        {label}
+      </label>
+      <div className="relative mt-1">
+        <input
+          id={id}
+          className="lm-input w-full"
+          style={{ paddingRight: "3rem" }}
+          type={visible ? "text" : "password"}
+          autoComplete="new-password"
+          required
+          minLength={8}
+          maxLength={72}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          type="button"
+          aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`}
+          aria-controls={id}
+          aria-pressed={visible}
+          onClick={() => setVisible((current) => !current)}
+          className="absolute right-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600 disabled:opacity-50"
+        >
+          <Icon aria-hidden="true" className="h-5 w-5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AccountActionDialog({ action, account, onClose, onComplete }) {
   const dialog = useRef(null);
   const lock = useRef(false);
@@ -711,12 +750,27 @@ function AccountActionDialog({ action, account, onClose, onComplete }) {
               </select>
             </label>
           </>}
-          {!deleting && <label className="block text-sm font-semibold">New password
-            <input className="lm-input mt-1 w-full" type="password" autoComplete="new-password" required minLength={8} maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </label>}
-          <label className="block text-sm font-semibold">{deleting ? "Type the account email to confirm" : "Confirm password"}
-            <input className="lm-input mt-1 w-full" type={deleting ? "email" : "password"} autoComplete={deleting ? "off" : "new-password"} required value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
-          </label>
+          {deleting ? (
+            <label className="block text-sm font-semibold">
+              Type the account email to confirm
+              <input className="lm-input mt-1 w-full" type="email" autoComplete="off" required value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+            </label>
+          ) : (
+            <>
+              <PasswordField
+                id="account-new-password"
+                label="New password"
+                value={password}
+                onChange={setPassword}
+              />
+              <PasswordField
+                id="account-confirm-password"
+                label="Confirm password"
+                value={confirmation}
+                onChange={setConfirmation}
+              />
+            </>
+          )}
         </fieldset>
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" disabled={busy} onClick={onClose} className="lm-btn-secondary">Cancel</button>
