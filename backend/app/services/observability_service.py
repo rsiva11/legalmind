@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from app.utils.date_window import date_window_query
+from app.services.historical_observability import historical_job_snapshot
 
 from app.config import get_settings
 from app.database.mongodb import get_database
@@ -52,6 +53,9 @@ class ObservabilityService:
 
     async def costs(self, window: tuple[datetime, datetime] | None = None) -> dict[str, Any]:
         """Return estimated LLM costs and token consumption."""
+
+        if window is not None:
+            return await historical_job_snapshot(window)
 
         settings = get_settings()
         stats = get_runtime_stats()
@@ -242,6 +246,29 @@ class ObservabilityService:
         """Retrieve recent in-memory traces."""
 
         return get_trace_buffer().list_traces(limit, **({"start_ns": int(window[0].timestamp() * 1_000_000_000), "end_ns": int(window[1].timestamp() * 1_000_000_000)} if window else {}))
+
+    async def trace_history(self, limit: int, window: tuple[datetime, datetime]):
+        """Merge bounded local and retained Jaeger trace summaries by trace ID."""
+        start_ns, end_ns = (int(value.timestamp() * 1_000_000) * 1000 for value in window)
+        local = get_trace_buffer().list_traces(limit, start_ns=start_ns, end_ns=end_ns)
+        settings = get_settings()
+        client = JaegerTraceClient(settings.jaeger_query_url, settings.jaeger_query_timeout_seconds)
+        remote_available = True
+        try:
+            remote = await client.search_traces(settings.app_name, start_ns, end_ns, limit)
+        except JaegerUnavailableError:
+            remote_available = False
+            remote = []
+        # Prefer the full remote trace when available. Re-check window after merging.
+        merged = {item["trace_id"]: item for item in local}
+        merged.update({item["trace_id"]: item for item in remote})
+        records = sorted(
+            (item for item in merged.values() if start_ns <= item["start_ns"] < end_ns),
+            key=lambda item: (item["start_ns"], item["trace_id"]), reverse=True,
+        )[:limit]
+        return {"traces": records, "jaeger_available": remote_available,
+                "window_start": window[0].isoformat(), "window_end": window[1].isoformat(),
+                "limit": limit, "coverage": "retained_traces_only"}
 
     @staticmethod
     def _safe_attributes(

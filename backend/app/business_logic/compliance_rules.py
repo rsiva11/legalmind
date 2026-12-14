@@ -16,7 +16,7 @@ from app.schemas.compliance import (
     ComplianceRule,
     DurationValue,
 )
-from app.utils.text_utils import NUMBER_WORDS as _WORDS
+from app.utils.text_utils import NUMBER_WORDS as _WORDS, norm
 
 
 logger = logging.getLogger(__name__)
@@ -50,11 +50,23 @@ _DIGITS = re.compile(
     re.I,
 )
 
+_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+_ONES = "one|two|three|four|five|six|seven|eight|nine"
+_WORD_PATTERN = rf"(?:(?:{_TENS})[ -](?:{_ONES})|{'|'.join(re.escape(word) for word in _WORDS)})"
 _WORD_NUM = re.compile(
-    rf"\b({'|'.join(re.escape(word) for word in _WORDS)})"
-    rf"[\s-]+{_QUALIFIER}{_UNIT}",
+    rf"(?<![\w-])({_WORD_PATTERN})[\s-]+{_QUALIFIER}{_UNIT}",
     re.I,
 )
+_RANGE = re.compile(
+    rf"(?:\b\d+(?:\.\d+)?|\b{_WORD_PATTERN}\b)\s*"
+    rf"(?:to\b|or\b|and\b|\s-\s)\s*(?:\d+(?:\.\d+)?|{_WORD_PATTERN})"
+    rf"\s+{_QUALIFIER}{_UNIT}", re.I,
+)
+_COMPLEX_NUMBER = re.compile(r"\b(?:hundred|thousand|million|billion|half|quarter|dozen)\b", re.I)
+
+
+def _word_amount(value: str) -> float:
+    return float(sum(_WORDS[word] for word in value.lower().replace("-", " ").split()))
 
 
 def load_rules(
@@ -111,6 +123,17 @@ def parse_duration_days(
     if not isinstance(text, str) or not text.strip():
         return None, "duration value is empty"
 
+    text = norm(text)
+    if (_RANGE.search(text) or _COMPLEX_NUMBER.search(text)
+            or re.search(r"\b\d+(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?\s+(?:business\s+|working\s+|calendar\s+)?(?:day|week|month|year)s?\b", text)):
+        return None, "range or complex duration requires interpretation"
+    # Do not interpret conditional alternatives or negative amounts as a
+    # single unconditional duration.
+    if re.search(r"\b(?:or|whichever|unless|except|between)\b", text):
+        return None, "conditional or alternative duration requires interpretation"
+    if re.search(r"(?<!\w)[-+]\s*\d+\s+(?:business\s+|working\s+|calendar\s+)?(?:day|week|month|year)s?\b", text):
+        return None, "signed duration requires interpretation"
+
     found: set[tuple[float, str, str]] = set()
 
     for match in _DIGITS.finditer(text):
@@ -123,9 +146,7 @@ def parse_duration_days(
         found.add((amount, qualifier, unit))
 
     for match in _WORD_NUM.finditer(text):
-        amount = float(
-            _WORDS[match.group(1).lower()]
-        )
+        amount = _word_amount(match.group(1))
         qualifier = (
             match.group(2) or ""
         ).strip().lower()
@@ -136,26 +157,19 @@ def parse_duration_days(
     if not found:
         return None, "no duration found in the value"
 
-    if len(found) != 1:
+    if any(qualifier in {"business", "working"} for _, qualifier, _ in found):
+        return None, "business or working days cannot be converted reliably to calendar days"
+    converted = []
+    for amount, _, unit in found:
+        days = amount * _UNIT_DAYS[unit]
+        if not math.isfinite(days) or amount < 0:
+            return None, "invalid duration amount"
+        converted.append(days)
+    # Equivalent expressions such as one year (12 months) are not conflicts.
+    if not all(math.isclose(value, converted[0], rel_tol=0, abs_tol=1e-6)
+               for value in converted):
         return None, "multiple durations require interpretation"
-
-    amount, qualifier, unit = next(iter(found))
-
-    if not math.isfinite(amount) or amount < 0:
-        return None, "invalid duration amount"
-
-    if qualifier in {"business", "working"}:
-        return None, (
-            "business or working days cannot be "
-            "converted reliably to calendar days"
-        )
-
-    days = amount * _UNIT_DAYS[unit]
-
-    if not math.isfinite(days):
-        return None, "invalid converted duration"
-
-    return days, ""
+    return converted[0], ""
 
 
 def _rule_days(value: DurationValue) -> float:

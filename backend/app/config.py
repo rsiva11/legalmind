@@ -63,6 +63,7 @@ class Settings(BaseSettings):
 
     analysis_top_k_per_query: int = 3
     analysis_context_max_chars: int = 12000
+    risk_fact_recovery_enabled: bool = True
     analysis_token_budget: int = 40000
 
     jobs_collection: str = "jobs"

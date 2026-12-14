@@ -60,6 +60,7 @@ def score_risks(
         "not_triggered": 0,
         "unassessed": 0,
         "needs_review": 0,
+        "not_applicable": 0,
     }
 
     by_category: dict[str, int] = {}
@@ -88,6 +89,7 @@ def score_risks(
         if outcome in {
             "triggered",
             "not_triggered",
+            "not_applicable",
         } and not finding.evidence:
             raise ValueError(
                 f"Assessed risk lacks evidence: "
@@ -117,16 +119,11 @@ def score_risks(
         sum(by_category.values()),
     )
 
-    coverage = (
-        assessed / rules_total
-        if rules_total
-        else 0.0
-    )
+    applicable_total = rules_total - counts["not_applicable"]
+    coverage = assessed / applicable_total if applicable_total else 0.0
 
-    complete = (
-        rules_total > 0
-        and assessed == rules_total
-    )
+    # All rules excluded is not an assessed low-risk contract.
+    complete = applicable_total > 0 and assessed == applicable_total
 
     level: RiskLevel
 
@@ -156,4 +153,6 @@ def score_risks(
         coverage=coverage,
         complete=complete,
         by_category=by_category,
+        not_applicable=counts["not_applicable"],
+        applicable_total=applicable_total,
     )

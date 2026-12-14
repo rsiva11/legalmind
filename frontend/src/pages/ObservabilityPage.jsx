@@ -1,5 +1,5 @@
 import TimeRangeFilter from "../components/TimeRangeFilter";
-import { DEFAULT_TIME_RANGE, timeRangeParams, timeRangeBounds } from "../utils/timeRange";
+import { DEFAULT_TIME_RANGE, timeRangeBounds, sameTimeWindow, inTimeWindow, windowLabel } from "../utils/timeRange";
 
 import {
   useCallback,
@@ -49,12 +49,29 @@ import {
   getObsHealth,
   getObsMetrics,
   getObsTraceDetail,
-  listObsTraces,
+  getObsHistoryMetrics,
+  getObsTraceHistory,
 } from "../api/governance";
 
 import { useAuth } from "../context/AuthContext";
 
 const TRACE_PATTERN = /^[a-f0-9]{32}$/;
+
+const HISTORY_METRICS = [
+  ["job_runs", "Terminal jobs", Workflow, "#b8ff5d"],
+  ["job_completions", "Completed jobs", CheckCircle2, "#059669"],
+  ["job_failures", "Failed jobs", XCircle, "#ef4444"],
+  ["job_timeouts", "Timed-out jobs", Clock3, "#d97706"],
+  ["job_success_rate", "Job success rate", Gauge, "#059669", "rate"],
+  ["total_llm_calls", "Recorded LLM calls", Cpu, "#8b5cf6"],
+  ["total_tokens", "Recorded tokens", Database, "#0ea5e9"],
+  ["agent_runs", "Recorded workflow steps", Workflow, "#b8ff5d"],
+  ["agent_failures", "Failed workflow steps", XCircle, "#ef4444"],
+  ["agent_failure_rate", "Step failure rate", Gauge, "#ef4444", "rate"],
+  ["job_avg_queue_ms", "Average queue wait", Timer, "#0ea5e9", "duration"],
+  ["job_avg_execution_ms", "Average execution", Timer, "#0ea5e9", "duration"],
+  ["job_avg_end_to_end_ms", "Average end-to-end", Clock3, "#0ea5e9", "duration"],
+];
 
 const METRICS = [
   ["api_requests", "API requests", Activity, "#b8ff5d"],
@@ -1716,7 +1733,7 @@ function RecentTraces({
         </h2>
 
         <p className="mt-2 text-xs text-slate-500">
-          Latest traces retained by the backend buffer.
+          Latest available traces in the selected time range (maximum 30).
         </p>
       </header>
 
@@ -1869,8 +1886,12 @@ function ObservabilityWorkspace() {
   const [alerts, setAlerts] =
     useState(null);
 
-  const [traces, setTraces] =
-    useState(null);
+  const [history, setHistory] = useState(null);
+  const [traceHistory, setTraceHistory] = useState(null);
+  const [selectedWindow, setSelectedWindow] = useState(null);
+  const windowData = selectedWindow?.range === range ? selectedWindow.bounds : null;
+  const traces = traceHistory?.range === range ? traceHistory.data.traces : null;
+  const historicalMetrics = history?.range === range ? history.data : null;
 
   const [clientLogs, setClientLogs] =
     useState([]);
@@ -1900,7 +1921,7 @@ function ObservabilityWorkspace() {
     useState(false);
 
   const mounted = useRef(false);
-  const refreshLock = useRef(false);
+  const refreshRequest = useRef(null);
   const refreshGeneration = useRef(0);
   const traceGeneration = useRef(0);
 
@@ -1918,24 +1939,27 @@ function ObservabilityWorkspace() {
     }, []);
 
   const refresh = useCallback(async () => {
-    if (refreshLock.current) return;
-
-    refreshLock.current = true;
-
-    const generation =
-      ++refreshGeneration.current;
+    refreshRequest.current?.abort();
+    const controller = new AbortController();
+    refreshRequest.current = controller;
+    const generation = ++refreshGeneration.current;
+    const now = new Date();
+    const bounds = timeRangeBounds(range, now);
+    setSelectedWindow({ range, bounds });
 
     setLoading(true);
     setError("");
-    setTraces(null);
+    setTraceHistory(null);
+    setHistory(null);
 
     try {
       const results =
         await Promise.allSettled([
-          getObsHealth(),
-          getObsMetrics(),
-          getObsAlerts(),
-          listObsTraces(30, range),
+          getObsHealth(controller.signal),
+          getObsMetrics(controller.signal),
+          getObsAlerts(controller.signal),
+          getObsTraceHistory(30, range, now, controller.signal),
+          getObsHistoryMetrics(range, now, controller.signal),
         ]);
 
       if (
@@ -1950,6 +1974,7 @@ function ObservabilityWorkspace() {
         metricsResult,
         alertsResult,
         tracesResult,
+        historyResult,
       ] = results;
 
       const objectResult = (result) =>
@@ -1975,19 +2000,25 @@ function ObservabilityWorkspace() {
       const nextAlerts =
         arrayResult(alertsResult);
 
-      const nextTraces =
-        arrayResult(tracesResult);
+      const traceData = objectResult(tracesResult);
+      const nextTraces = sameTimeWindow(traceData, bounds) && Array.isArray(traceData?.traces)
+        ? traceData : null;
+      const historyData = objectResult(historyResult);
+      const nextHistory = sameTimeWindow(historyData, bounds) && historyData?.coverage === "terminal_jobs_finished_in_window"
+        ? historyData : null;
 
       setHealth(nextHealth);
       setMetrics(nextMetrics);
       setAlerts(nextAlerts);
-      setTraces(nextTraces);
+      setTraceHistory(nextTraces ? { range, data: nextTraces } : null);
+      setHistory(nextHistory ? { range, data: nextHistory } : null);
 
       const unavailable = [
         ["Service health", nextHealth],
         ["Runtime metrics", nextMetrics],
         ["Active alerts", nextAlerts],
         ["Recent traces", nextTraces],
+        ["Historical job metrics", nextHistory],
       ]
         .filter(([, value]) => value === null)
         .map(([label]) => label);
@@ -1998,7 +2029,7 @@ function ObservabilityWorkspace() {
         );
       }
 
-      if (unavailable.length < 4) {
+      if (unavailable.length < 5) {
         setLastRefresh(new Date());
       }
 
@@ -2019,7 +2050,7 @@ function ObservabilityWorkspace() {
       if (
         generation === refreshGeneration.current
       ) {
-        refreshLock.current = false;
+        refreshRequest.current = null;
 
         if (mounted.current) {
           setLoading(false);
@@ -2030,8 +2061,7 @@ function ObservabilityWorkspace() {
 
   useEffect(() => {
     mounted.current = true;
-    refreshLock.current = false;
-
+    setSearching(false);
     refreshBrowserLogs();
     refresh();
 
@@ -2044,7 +2074,8 @@ function ObservabilityWorkspace() {
       mounted.current = false;
       refreshGeneration.current += 1;
       traceGeneration.current += 1;
-      refreshLock.current = false;
+      refreshRequest.current?.abort();
+      refreshRequest.current = null;
 
       window.removeEventListener(
         "legalmind:trace",
@@ -2215,7 +2246,7 @@ function ObservabilityWorkspace() {
           </button>
         </div>
       </header>
-      <p className="rounded-xl border border-slate-200 bg-white p-3 text-xs leading-6 text-slate-600">The selected range filters available trace records and browser activity. Server traces come from a bounded in-memory buffer, not complete historical telemetry. Health, runtime counters and active alerts are live snapshots and are not historical totals.</p>
+      <p className="rounded-xl border border-slate-200 bg-white p-3 text-xs leading-6 text-slate-600">The selected range filters persisted terminal-job metrics, retained server traces and browser activity. Health, active alerts and process counters are live diagnostics, independent of the range. Trace retention and recorded job usage may be incomplete.</p>
 
       <div className="flex items-center gap-2 text-xs text-slate-500">
         <Clock3 className="h-4 w-4" />
@@ -2224,6 +2255,7 @@ function ObservabilityWorkspace() {
         {lastRefresh
           ? formatDate(lastRefresh)
           : "Not yet available"}
+        {windowData && <span className="ml-2">{windowLabel(windowData)}</span>}
       </div>
 
       {error && (
@@ -2252,6 +2284,22 @@ function ObservabilityWorkspace() {
         loading={loading && !health}
       />
 
+      <section>
+        <p className="lm-eyebrow">Historical intelligence</p>
+        <h2 className="mt-2 text-xl font-black">Performance in selected time range</h2>
+        <p className="mt-2 text-xs text-slate-500">Jobs are attributed by finish time; calls and tokens reflect persisted workflow steps, not all API traffic.</p>
+        {historicalMetrics?.job_runs === 0 && <p role="status" className="mt-3 text-sm">No terminal jobs in this time range.</p>}
+        {historicalMetrics?.jobs_without_recorded_steps > 0 && <p className="mt-3 text-xs text-slate-600">{historicalMetrics.jobs_without_recorded_steps} job(s) have no recorded steps.</p>}
+        <div className="lm-stagger mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+          {HISTORY_METRICS.map(([key, label, Icon, color, type]) => (
+            <MetricCard key={key} label={label} icon={Icon} color={color}
+              value={formatMetric(historicalMetrics?.[key], type)} loading={loading && !historicalMetrics} />
+          ))}
+        </div>
+      </section>
+
+      <details>
+        <summary className="cursor-pointer font-semibold">Live runtime counters (not filtered)</summary>
       <section>
         <p className="lm-eyebrow">
           Runtime intelligence
@@ -2291,6 +2339,7 @@ function ObservabilityWorkspace() {
           )}
         </div>
       </section>
+      </details>
 
       <TraceExplorer
         trace={trace}
@@ -2301,6 +2350,9 @@ function ObservabilityWorkspace() {
         error={traceError}
       />
 
+      {traceHistory?.range === range && <p className="text-xs text-slate-500">
+        {traceHistory.data.jaeger_available ? "Showing up to 30 retained traces from Jaeger and local memory." : "Jaeger history unavailable; showing only retained local-memory traces."}
+      </p>}
       <div className="grid items-start gap-5 xl:grid-cols-2">
         <RecentTraces
           traces={traces}
@@ -2309,7 +2361,7 @@ function ObservabilityWorkspace() {
         />
 
         <BrowserRequests
-          logs={clientLogs.filter(log => { const { start, end } = timeRangeBounds(range); const at = Date.parse(log.at); return at >= Date.parse(start) && at < Date.parse(end); })}
+          logs={clientLogs.filter(log => inTimeWindow(log.at, windowData))}
           onSelect={inspect}
         />
       </div>

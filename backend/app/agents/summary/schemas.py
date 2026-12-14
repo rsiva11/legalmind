@@ -7,7 +7,7 @@ from app.agents.contract.schemas import ContractAnalysis
 from app.agents.risk.schemas import RiskReport
 from app.agents.verification.schemas import VerificationReport
 from app.schemas.document import BuiltContext
-from app.schemas.risk import RiskLevel
+from app.schemas.risk import Outcome, RiskLevel
 
 
 class SummaryInput(BaseModel):
@@ -18,6 +18,7 @@ class SummaryInput(BaseModel):
     compliance: ComplianceReport | None = None
     risk: RiskReport | None = None
     include_overview: bool = True
+    verified_rule_recomputation: bool = False
 
 
 class OverviewDraft(BaseModel):
@@ -31,6 +32,15 @@ class SummaryLine(BaseModel):
     citations: list[str] = []  # for example "E2 p.3"
 
 
+class RiskRuleSummary(BaseModel):
+    rule_id: str
+    rule_name: str
+    outcome: Outcome
+    points: int = Field(ge=0)
+    reason: str
+    citations: list[str] = Field(default_factory=list)
+
+
 class RiskSummary(BaseModel):
     level: RiskLevel
     total_points: int
@@ -38,6 +48,10 @@ class RiskSummary(BaseModel):
     complete: bool
     note: str
     lines: list[SummaryLine]
+    rules_total: int | None = Field(default=None, ge=0)
+    applicable_total: int | None = Field(default=None, ge=0)
+    not_applicable: int = Field(default=0, ge=0)
+    rule_outcomes: list[RiskRuleSummary] = Field(default_factory=list)
 
 
 class SummaryReport(BaseModel):

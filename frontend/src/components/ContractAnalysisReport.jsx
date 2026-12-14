@@ -37,8 +37,12 @@ import {
   downloadReportPdf,
   downloadReportMarkdown,
 } from "../api/analysis";
+import {
+  riskTitle, riskOutcome, riskReason, readerRiskGap, readerRiskLine,
+} from "../utils/riskPresentation";
 
-import OrchestrationPipeline, { ExecutionNodes } from "./OrchestrationPipeline";
+import OrchestrationPipeline from "./OrchestrationPipeline";
+import LiveAgentPipeline from "./LiveAgentPipeline";
 
 
 /* -------------------------------------------------------------------------- */
@@ -987,7 +991,6 @@ function StatusPanel({
             </p>
           </div>
         </div>
-        <ExecutionNodes steps={result?.orchestration?.steps} running />
       </div>
     );
   }
@@ -1444,6 +1447,32 @@ function RiskAssessment({ summary, verified }) {
             coverage={risk.coverage}
           />
 
+          {asArray(risk.rule_outcomes).length > 0 && (
+            <section className="space-y-3">
+              <h4 className="font-bold">What we checked in your contract</h4>
+              <p className="text-sm text-slate-600">
+                Each check explains what we found. If information is missing or needs review, we cannot confirm the result.
+              </p>
+              <DataTable
+                caption="Contract risk checks and results"
+                headers={["What we checked", "Result", "Risk points", "What this means"]}
+                rows={asArray(risk.rule_outcomes).map((item) => [
+                  <span key="rule" className="font-medium">{riskTitle(item.rule_name)}</span>,
+                  <span key="outcome" className={
+                    item.outcome === "triggered" ? "font-semibold text-red-700" :
+                    ["unassessed", "needs_review"].includes(item.outcome) ? "font-semibold text-amber-800" :
+                    "font-medium text-slate-700"
+                  }>{riskOutcome(item.outcome)}</span>,
+                  formatNumber(item.points),
+                  <div key="reason" className="space-y-2">
+                    <p>{riskReason(item.reason)}</p>
+                    <EvidenceReferences citations={asArray(item.citations)} />
+                  </div>,
+                ])}
+              />
+            </section>
+          )}
+
           {risk.note && (
             <TextBlock title="Assessment scope">
               {risk.note}
@@ -1456,7 +1485,7 @@ function RiskAssessment({ summary, verified }) {
             </h4>
 
             <EvidenceList
-              lines={risk.lines}
+              lines={asArray(risk.lines).map(line => ({ ...line, text: readerRiskLine(line.text) }))}
               tone="danger"
               emptyMessage={
                 "No triggered risk findings are present in the released summary. " +
@@ -1607,7 +1636,7 @@ function VerificationSection({
   verification,
 }) {
   const gaps = uniqueStrings(
-    summary.could_not_confirm
+    asArray(summary.could_not_confirm).map(readerRiskGap)
   );
 
   const issueCodes = uniqueStrings(
@@ -2618,7 +2647,10 @@ export default function ContractAnalysisReport({
           </p>
         </header>
 
-        <div className="p-5 sm:p-7">
+        <div className="space-y-4 p-5 sm:p-7">
+          {!error && (!result || result.status !== "released") && (
+            <LiveAgentPipeline result={result} />
+          )}
           <StatusPanel
             result={result}
             error={error}

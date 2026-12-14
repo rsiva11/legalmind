@@ -102,9 +102,13 @@ RetrieveFn = Callable[
 
 CRITICAL_FACTS = (
     "parties",
-    "effective_date",
     "term_or_expiry",
     "governing_law",
+    "payment_terms",
+    "termination_notice",
+    "non_renewal_notice",
+    "effective_date",
+    "breach_cure_period",
 )
 
 

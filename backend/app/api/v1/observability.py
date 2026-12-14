@@ -7,6 +7,7 @@ from app.utils.date_window import get_date_window
 from fastapi import (
     APIRouter,
     Depends,
+    HTTPException,
     Path,
     Query,
     Response,
@@ -150,6 +151,31 @@ async def list_recent_traces(
         limit,
         window=window,
     )
+
+
+@router.get("/history/metrics")
+async def historical_metrics(
+    response: Response,
+    window: tuple[datetime, datetime] | None = Depends(get_date_window),
+    actor: Actor = Depends(require_role(ADMIN)),
+    controller: ObservabilityController = Depends(get_observability_controller),
+):
+    if window is None:
+        raise HTTPException(422, "A start and end window are required.")
+    return await controller.history_metrics(response, window)
+
+
+@router.get("/history/traces")
+async def historical_traces(
+    response: Response,
+    window: tuple[datetime, datetime] | None = Depends(get_date_window),
+    limit: int = Query(30, ge=1, le=100),
+    actor: Actor = Depends(require_role(ADMIN)),
+    controller: ObservabilityController = Depends(get_observability_controller),
+):
+    if window is None:
+        raise HTTPException(422, "A start and end window are required.")
+    return await controller.trace_history(response, limit, window)
 
 
 @router.get("/traces/{trace_id}")

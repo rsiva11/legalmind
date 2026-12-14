@@ -14,6 +14,7 @@ from app.orchestration.orchestrator import (
     Orchestrator,
     Submission,
 )
+from app.orchestration.router import RoutingError
 from app.orchestration.state import WorkflowRequest
 from app.services.document_service import DocumentService
 
@@ -128,6 +129,13 @@ class AnalysisService:
         actor: Actor,
     ) -> Submission:
         """Validate readiness and prevent duplicate active jobs."""
+
+        if request.mode == "full_analysis" and (
+            not request.jurisdiction or not request.contract_type
+        ):
+            raise RoutingError(
+                "Jurisdiction and contract type are required for full analysis"
+            )
 
         withheld_count = 0
 

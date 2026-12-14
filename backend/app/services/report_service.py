@@ -34,6 +34,9 @@ from reportlab.platypus import (
 )
 
 from app.agents.summary.schemas import SummaryLine
+from app.agents.summary.risk_presentation import (
+    risk_title, risk_outcome, risk_reason, reader_risk_gap, reader_risk_line,
+)
 from app.human_review.release import ReleasedResult
 
 
@@ -968,7 +971,22 @@ class ReportService:
                 "",
             ])
 
-            append_lines(risk.lines)
+            append_lines([
+                line.model_copy(update={"text": reader_risk_line(line.text)})
+                for line in risk.lines
+            ])
+            rule_outcomes = getattr(risk, "rule_outcomes", None) or []
+            if rule_outcomes:
+                out.extend(["", "### What we checked in your contract", ""])
+                for item in rule_outcomes:
+                    text = (
+                        f"{risk_title(item.rule_name)}: {risk_outcome(item.outcome)}. "
+                        f"{risk_reason(item.reason)} ({item.points} risk points)."
+                    )
+                    out.append(f"- {_markdown_text(text)}")
+                    if item.citations:
+                        evidence = ", ".join(item.citations)
+                        out.append(f"  - Evidence: {_markdown_text(evidence)}")
 
         out.extend([
             "",
@@ -1025,7 +1043,7 @@ class ReportService:
             "",
         ])
 
-        gaps = _unique_text(summary.could_not_confirm)
+        gaps = _unique_text([reader_risk_gap(item) for item in summary.could_not_confirm])
 
         if gaps:
             out.extend(
@@ -1510,13 +1528,30 @@ class ReportService:
             subheading("Recorded risk findings")
 
             if risk.lines:
-                evidence_lines(risk.lines)
+                evidence_lines([
+                    line.model_copy(update={"text": reader_risk_line(line.text)})
+                    for line in risk.lines
+                ])
             else:
                 body(
                     "No triggered risk findings are present "
                     "in the released summary. This does not "
                     "establish that the contract is risk-free."
                 )
+
+            rule_outcomes = getattr(risk, "rule_outcomes", None) or []
+            if rule_outcomes:
+                subheading("What we checked in your contract")
+                evidence_lines([
+                    SummaryLine(
+                        text=(
+                            f"{risk_title(item.rule_name)}: {risk_outcome(item.outcome)}. "
+                            f"{risk_reason(item.reason)} ({item.points} risk points)."
+                        ),
+                        citations=list(item.citations),
+                    )
+                    for item in rule_outcomes
+                ])
 
         if verified and summary.suggestions:
             subheading("Additional potential risks")
@@ -1642,7 +1677,7 @@ class ReportService:
 
         subheading("Items requiring further confirmation")
 
-        gaps = _unique_text(summary.could_not_confirm)
+        gaps = _unique_text([reader_risk_gap(item) for item in summary.could_not_confirm])
 
         if gaps:
             for item in gaps:

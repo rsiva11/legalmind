@@ -246,5 +246,5 @@ async def escalate_review(
         review_id=review_id,
         actor=actor,
         code=body.code,
-        escalations=esalations,
+        escalations=escalations,
     )

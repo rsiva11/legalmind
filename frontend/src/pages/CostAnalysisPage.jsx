@@ -1,5 +1,5 @@
 import TimeRangeFilter from "../components/TimeRangeFilter";
-import { DEFAULT_TIME_RANGE, timeRangeParams, timeRangeBounds } from "../utils/timeRange";
+import { DEFAULT_TIME_RANGE, timeRangeBounds, sameTimeWindow, inTimeWindow, windowLabel } from "../utils/timeRange";
 
 import {
   useCallback,
@@ -240,6 +240,7 @@ function buildAnalytics(costs) {
             job.estimated_cost_usd
           ),
           created_at: job.created_at,
+          finished_at: job.finished_at,
         }))
     : [];
 
@@ -253,7 +254,7 @@ function buildAnalytics(costs) {
     workflows.get(job.workflow).push(job);
   }
 
-  const workflowCosts = [...workflows]
+  const fallbackWorkflowCosts = [...workflows]
     .map(([name, records]) => ({
       name,
       count: records.length,
@@ -276,7 +277,7 @@ function buildAnalytics(costs) {
     agents,
     models,
     jobs,
-    workflowCosts,
+    workflowCosts: Array.isArray(costs?.workflow_costs) ? [...costs.workflow_costs].sort((a, b) => b.cost - a.cost) : fallbackWorkflowCosts,
     agentTotal: sumKnown(
       agents.map((agent) => agent.cost)
     ),
@@ -903,7 +904,7 @@ function WorkflowCosts({
       <SectionHeading
         icon={Layers3}
         title="Workflow expenditure"
-        description="Grouped from the returned recent completed jobs."
+        description="Grouped from all recorded terminal jobs in the selected time window."
         color="#10b981"
       />
 
@@ -1005,7 +1006,7 @@ function downloadCsv(jobs) {
   const headers = [
     "Job ID",
     "Workflow",
-    "Created at",
+    "Finished at",
     "Model calls",
     "Tokens",
     "Estimated cost USD",
@@ -1014,7 +1015,7 @@ function downloadCsv(jobs) {
   const rows = jobs.map((job) => [
     job.job_id,
     job.workflow,
-    job.created_at,
+    job.finished_at,
     job.llm_calls,
     job.tokens,
     job.estimated_cost_usd,
@@ -1062,7 +1063,7 @@ function RecentJobs({ jobs, currency }) {
     useState("all");
 
   const [sort, setSort] = useState({
-    key: "created_at",
+    key: "finished_at",
     descending: true,
   });
 
@@ -1103,13 +1104,13 @@ function RecentJobs({ jobs, currency }) {
       })
       .sort((left, right) => {
         const a =
-          sort.key === "created_at"
-            ? timestamp(left.created_at)
+          sort.key === "finished_at"
+            ? timestamp(left.finished_at)
             : numeric(left[sort.key]);
 
         const b =
-          sort.key === "created_at"
-            ? timestamp(right.created_at)
+          sort.key === "finished_at"
+            ? timestamp(right.finished_at)
             : numeric(right[sort.key]);
 
         if (a === null && b === null) {
@@ -1301,8 +1302,8 @@ function RecentJobs({ jobs, currency }) {
                 </th>
 
                 <SortHeader
-                  label="Created"
-                  field="created_at"
+                  label="Finished"
+                  field="finished_at"
                 />
 
                 <SortHeader
@@ -1339,7 +1340,7 @@ function RecentJobs({ jobs, currency }) {
                   </td>
 
                   <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-500">
-                    {formatDate(job.created_at)}
+                    {formatDate(job.finished_at)}
                   </td>
 
                   <td className="px-4 py-4 text-xs font-semibold tabular-nums">
@@ -1466,7 +1467,8 @@ function CostSkeleton() {
 
 function CostWorkspace() {
   const [range, setRange] = useState(DEFAULT_TIME_RANGE);
-  const [costs, setCosts] = useState(null);
+  const [snapshot, setCosts] = useState(null);
+  const costs = snapshot?.range === range ? snapshot.data : null;
 
   const [currency, setCurrency] =
     useState(USD_INR ? "INR" : "USD");
@@ -1482,21 +1484,22 @@ function CostWorkspace() {
 
   const mounted = useRef(false);
   const generation = useRef(0);
-  const requestLock = useRef(false);
+  const requestRef = useRef(null);
 
   const refresh = useCallback(async () => {
-    if (requestLock.current) return;
-
-    requestLock.current = true;
-
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     const current = ++generation.current;
+    const now = new Date();
+    const bounds = timeRangeBounds(range, now);
 
     setLoading(true);
     setError("");
     setCosts(null);
 
     try {
-      const response = await getObsCosts(range);
+      const response = await getObsCosts(range, now, controller.signal);
 
       if (
         !mounted.current ||
@@ -1515,8 +1518,13 @@ function CostWorkspace() {
         );
       }
 
-      if (response.coverage !== "completed_jobs_created_in_window") throw new Error("The server does not support historical cost filtering.");
-      setCosts(response);
+      if (response.coverage !== "terminal_jobs_finished_in_window" || !sameTimeWindow(response, bounds)) {
+        throw new Error("The backend did not return the requested historical cost window.");
+      }
+      if (!Array.isArray(response.recent_jobs) || response.recent_jobs.some(job => !inTimeWindow(job.finished_at, bounds))) {
+        throw new Error("The backend returned cost records outside the requested window.");
+      }
+      setCosts({ range, data: response });
       setLastRefresh(new Date());
     } catch (err) {
       if (
@@ -1531,7 +1539,7 @@ function CostWorkspace() {
       }
     } finally {
       if (current === generation.current) {
-        requestLock.current = false;
+        requestRef.current = null;
 
         if (mounted.current) {
           setLoading(false);
@@ -1542,14 +1550,14 @@ function CostWorkspace() {
 
   useEffect(() => {
     mounted.current = true;
-    requestLock.current = false;
 
     refresh();
 
     return () => {
       mounted.current = false;
       generation.current += 1;
-      requestLock.current = false;
+      requestRef.current?.abort();
+      requestRef.current = null;
     };
   }, [refresh]);
 
@@ -1637,7 +1645,7 @@ function CostWorkspace() {
           </button>
         </div>
       </header>
-      <p className="text-xs text-slate-600">Historical estimates cover recorded completed jobs created in the selected UTC window. Failed, in-flight and unrecorded calls are excluded; model prices and token splits are estimated. The job table shows only the latest returned records.</p>
+      <p className="text-xs text-slate-600">Historical estimates cover recorded usage of terminal jobs finished in the selected UTC window, including failed or timed-out jobs when usage was persisted. In-flight and unrecorded calls are excluded. Model prices and token splits are estimated; the table is limited to the latest 10 recorded jobs.</p>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -1645,6 +1653,7 @@ function CostWorkspace() {
 
           Last retrieved:{" "}
           {formatDate(lastRefresh)}
+          {costs && <span className="ml-2">{windowLabel({ start: costs.window_start, end: costs.window_end })}</span>}
         </div>
 
         {costs && (
@@ -1715,6 +1724,8 @@ function CostWorkspace() {
         </section>
       ) : (
         <div className="space-y-6 motion-safe:animate-page-in">
+          {costs.recorded_jobs === 0 && <p role="status" className="lm-card p-4 text-sm">No recorded job usage in this time range.</p>}
+          {costs.jobs_without_recorded_steps > 0 && <p className="text-xs text-slate-600">{costs.jobs_without_recorded_steps} terminal job(s) have no recorded steps; their cost is unknown.</p>}
           <CostHero
             costs={costs}
             currency={currency}

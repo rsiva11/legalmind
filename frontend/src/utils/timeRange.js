@@ -20,3 +20,22 @@ export function timeRangeBounds(value, now = new Date()) {
 export function timeRangeParams(value, now) {
   return new URLSearchParams(timeRangeBounds(value, now));
 }
+
+export function sameTimeWindow(response, bounds) {
+  if (!response || !bounds) return false;
+  const start = Date.parse(response.window_start);
+  const end = Date.parse(response.window_end);
+  return Number.isFinite(start) && Number.isFinite(end) &&
+    start === Date.parse(bounds.start) && end === Date.parse(bounds.end);
+}
+
+export function inTimeWindow(value, bounds) {
+  const at = Date.parse(value);
+  return Number.isFinite(at) && Boolean(bounds) &&
+    at >= Date.parse(bounds.start) && at < Date.parse(bounds.end);
+}
+
+export function windowLabel(bounds) {
+  if (!bounds) return "";
+  return `${new Date(bounds.start).toLocaleString()} – ${new Date(bounds.end).toLocaleString()}`;
+}

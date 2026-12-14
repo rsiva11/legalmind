@@ -279,6 +279,41 @@ class JaegerTraceClient:
                 "Jaeger trace retrieval unavailable"
             ) from exc
 
+    async def search_traces(self, service: str, start_ns: int, end_ns: int, limit: int) -> list[dict[str, Any]]:
+        """Query Jaeger retention by service and absolute UTC microsecond bounds."""
+        if not service or not 1 <= limit <= 100 or start_ns >= end_ns:
+            raise ValueError("Invalid trace history query")
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False, trust_env=False) as client:
+                response = await client.get(
+                    f"{self._base_url}/api/traces",
+                    params={"service": service, "start": start_ns // 1000,
+                            "end": end_ns // 1000, "limit": limit},
+                    headers={"Accept": "application/json"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+            if not isinstance(payload, dict) or payload.get("errors") or not isinstance(payload.get("data"), list):
+                raise ValueError("Invalid trace history response")
+            summaries = []
+            for item in payload["data"][:limit]:
+                if not isinstance(item, dict) or not TRACE_ID_PATTERN.fullmatch(str(item.get("traceID", ""))):
+                    continue
+                spans = self._normalize_trace(item)
+                if not spans:
+                    continue
+                started = min(span["start_ns"] for span in spans)
+                if not start_ns <= started < end_ns:
+                    continue
+                ended = max(span["end_ns"] for span in spans)
+                root = next((span for span in spans if not span["parent_span_id"]), spans[0])
+                summaries.append({"trace_id": item["traceID"], "root_name": root["name"],
+                                  "start_ns": started, "duration_ms": round(max(0, ended-started)/1_000_000, 2),
+                                  "span_count": len(spans), "status": "ERROR" if any(span["status"] == "ERROR" for span in spans) else "OK"})
+            return summaries
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, OverflowError) as exc:
+            raise JaegerUnavailableError("Jaeger trace history unavailable") from exc
+
     @staticmethod
     def _normalize_trace(
         trace: dict[str, Any],
