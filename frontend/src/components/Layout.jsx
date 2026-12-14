@@ -376,7 +376,7 @@ export default function Layout() {
     <div className={`lm-app-shell ${isChat ? "lm-app-shell-chat" : ""}`}>
       <SignOutDialog
         dialogRef={signOutDialog}
-        name={user?.full_name?.trim().split(/\s+/)[0]}
+        name={user?.full_name?.trim()}
         onConfirm={() => {
           signOutDialog.current?.close();
           logout();

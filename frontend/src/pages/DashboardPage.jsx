@@ -671,9 +671,7 @@ export default function DashboardPage() {
     };
   }, [refresh]);
 
-  const firstName =
-    user?.full_name?.trim().split(/\s+/)[0] ||
-    "there";
+  const displayName = user?.full_name?.trim() || "there";
 
   const readyCount = documents.filter(
     (document) => document.status === "ready"
@@ -704,7 +702,7 @@ export default function DashboardPage() {
           </p>
 
           <h1 className="lm-page-title mt-2 break-words">
-            Welcome back, {firstName}.
+            Welcome back, {displayName}.
           </h1>
 
           <p className="lm-page-description">
