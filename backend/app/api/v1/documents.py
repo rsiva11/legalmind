@@ -79,7 +79,7 @@ async def list_documents(
         get_document_service,
     ),
 ) -> list[DocumentView]:
-    """Users see their documents; administrators see all."""
+    """List only the authenticated account's documents, regardless of role."""
 
     lifecycle = DocumentLifecycleService(
         documents=service,

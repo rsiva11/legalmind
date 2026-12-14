@@ -7,7 +7,6 @@ from pathlib import Path
 from fastapi import HTTPException, UploadFile
 
 from app.config import get_settings
-from app.core.roles import ADMIN
 from app.core.security import Actor
 from app.knowledge import vector_store
 from app.models.contract import DocumentRecord
@@ -136,10 +135,7 @@ def _can_access(
     record: DocumentRecord,
     actor: Actor,
 ) -> bool:
-    return (
-        actor.role == ADMIN
-        or record.owner_id == actor.actor_id
-    )
+    return bool(actor.actor_id) and record.owner_id == actor.actor_id
 
 
 class DocumentService:
@@ -233,21 +229,16 @@ class DocumentService:
         actor: Actor,
         limit: int = 50,
     ) -> list[DocumentRecord]:
-        owner = (
-            None
-            if actor.role == ADMIN
-            else actor.actor_id
-        )
+        if not actor.actor_id:
+            return []
 
         documents = await self._store.list_documents(
-            owner,
+            actor.actor_id,
             limit,
         )
 
-        return [
-            DocumentRecord.model_validate(doc)
-            for doc in documents
-        ]
+        records = [DocumentRecord.model_validate(doc) for doc in documents]
+        return [record for record in records if _can_access(record, actor)]
 
     async def require_ready(
         self,

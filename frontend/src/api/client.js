@@ -1,16 +1,37 @@
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || "";
 const TRACE_LOG_KEY = "legalmind_client_traces";
 
+const TOKEN_KEY = "legalmind_token";
+let sessionVersion = 0;
+
+// Do not restore legacy shared browser tokens. Each tab authenticates itself.
+localStorage.removeItem(TOKEN_KEY);
+
 export function getToken() {
-  return localStorage.getItem("legalmind_token");
+  return sessionStorage.getItem(TOKEN_KEY);
+}
+
+export function getSessionVersion() {
+  return sessionVersion;
+}
+
+export function assertCurrentSession(version) {
+  if (version !== sessionVersion) {
+    const error = new Error("Authentication session changed.");
+    error.name = "AbortError";
+    throw error;
+  }
 }
 
 export function setToken(token) {
+  sessionVersion += 1;
   if (token) {
-    localStorage.setItem("legalmind_token", token);
+    sessionStorage.setItem(TOKEN_KEY, token);
   } else {
-    localStorage.removeItem("legalmind_token");
+    sessionStorage.removeItem(TOKEN_KEY);
   }
+  sessionStorage.removeItem(TRACE_LOG_KEY);
+  sessionStorage.removeItem("legalmind_last_trace");
 }
 
 export function getLastTraceId() {
@@ -41,6 +62,7 @@ function recordTrace(path, method, status, traceId) {
 }
 
 export async function apiRequest(path, options = {}) {
+  const version = getSessionVersion();
   const token = getToken();
   const headers = new Headers(options.headers || {});
 
@@ -51,13 +73,16 @@ export async function apiRequest(path, options = {}) {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
+  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers, cache: "no-store" });
+  assertCurrentSession(version);
   const traceId = res.headers.get("X-Trace-Id");
   recordTrace(path, options.method || "GET", res.status, traceId);
 
   const contentType = res.headers.get("content-type") || "";
   const isJson = contentType.includes("application/json");
   const data = isJson ? await res.json().catch(() => null) : await res.text();
+
+  assertCurrentSession(version);
 
   if (!res.ok) {
     const message =

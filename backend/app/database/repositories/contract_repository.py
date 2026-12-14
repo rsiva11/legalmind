@@ -27,8 +27,11 @@ class MongoDocumentStore:
         result = await _col().update_one({"_id": document_id}, {"$set": fields})
         return result.matched_count == 1
 
-    async def list_documents(self, owner_id: str | None, limit: int) -> list[dict]:
-        query = {} if owner_id is None else {"owner_id": owner_id}
+    async def list_documents(self, owner_id: str, limit: int) -> list[dict]:
+        """List one authenticated owner's documents; never perform a global scan."""
+        if not isinstance(owner_id, str) or not owner_id:
+            raise ValueError("Document owner is required")
+        query = {"owner_id": owner_id}
         cursor = _col().find(query).sort("created_at", -1).limit(limit)
         return [_rename(d) async for d in cursor]
 

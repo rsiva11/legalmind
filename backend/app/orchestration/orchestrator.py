@@ -9,8 +9,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.core.roles import ADMIN, VALID_ROLES
+from app.core.roles import VALID_ROLES
 from app.core.security import Actor
+from app.database.repositories.contract_repository import MongoDocumentStore
 from app.database.repositories.job_repository import (
     MongoJobStore,
 )
@@ -80,6 +81,7 @@ class Orchestrator:
         guardrails: Any = None,
         reviews: ReviewService | None = None,
         workflow_deps: WorkflowDeps | None = None,
+        document_store: MongoDocumentStore | None = None,
     ) -> None:
 
         self._tasks = tasks
@@ -93,6 +95,9 @@ class Orchestrator:
         self._reviews = reviews
 
         self._workflow_deps = workflow_deps
+        self._document_store = (
+            document_store if document_store is not None else MongoDocumentStore()
+        )
 
     def _check_input(
         self,
@@ -313,20 +318,9 @@ class Orchestrator:
 
             return False
 
-        if actor.actor_id == owner_id:
-
-            return True
-
-        # Existing administrative document-review access.
-        # Private general legal questions remain protected.
-        return (
-            actor.role == ADMIN
-            and job.workflow in (
-                "document_qa",
-                "full_analysis",
-            )
-            and bool(job.document_id)
-        )
+        # Administrative review has its own dedicated service and routes.
+        # Personal job access never grants a role-based ownership bypass.
+        return actor.actor_id == owner_id
 
     async def get_authorized_job(
         self,
@@ -348,6 +342,13 @@ class Orchestrator:
         ):
 
             return None
+
+        # Older jobs may have been created through the former administrator
+        # bypass. Recheck the current document owner before releasing content.
+        if job.document_id:
+            document = await self._document_store.get(job.document_id)
+            if document is None or document.get("owner_id") != actor.actor_id:
+                return None
 
         return job
 

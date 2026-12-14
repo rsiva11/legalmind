@@ -2,6 +2,8 @@
 import {
   apiRequest,
   getToken,
+  getSessionVersion,
+  assertCurrentSession,
 } from "./client";
 
 const BASE_URL = (
@@ -92,6 +94,7 @@ async function downloadReport(
 ) {
   validateId(jobId, "job ID");
 
+  const version = getSessionVersion();
   const token = getToken();
 
   if (!token) {
@@ -115,6 +118,8 @@ async function downloadReport(
       redirect: "error",
     }
   );
+
+  assertCurrentSession(version);
 
   if (!response.ok) {
     const messages = {
@@ -144,6 +149,7 @@ async function downloadReport(
   }
 
   const blob = await response.blob();
+  assertCurrentSession(version);
 
   if (!blob.size) {
     throw new Error(

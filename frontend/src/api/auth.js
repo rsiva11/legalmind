@@ -5,7 +5,6 @@ export async function loginUser({ email, password }) {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
-  setToken(data.access_token);
   return data;
 }
 
@@ -14,7 +13,6 @@ export async function registerUser({ email, full_name, password }) {
     method: "POST",
     body: JSON.stringify({ email, full_name, password }),
   });
-  setToken(data.access_token);
   return data;
 }
 

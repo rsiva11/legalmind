@@ -91,5 +91,9 @@ export default function ProtectedRoute({
     );
   }
 
+  return <AccountWorkspace key={`${user.user_id}:${user.role}`}>{children}</AccountWorkspace>;
+}
+
+function AccountWorkspace({ children }) {
   return children;
 }

@@ -262,6 +262,7 @@ async def lifespan(app: FastAPI):
             task_manager,
             reviews=review_service,
             workflow_deps=workflow_deps,
+            document_store=document_store,
         )
 
         # 7. Register application services.

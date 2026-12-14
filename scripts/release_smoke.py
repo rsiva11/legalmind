@@ -120,8 +120,18 @@ def run(args):
         ready = poll(client, docpath, user, args.timeout, {"uploaded", "processing"})
         require(ready.get("status") == "ready" and (ready.get("chunk_count") or 0) > 0,
                 "Document ingestion failed: " + str(ready.get("error_code")))
-        check(client, "GET", docpath, (403, 404), headers=other)
-        print("PASS: upload, indexing and document isolation")
+        for outsider in (other, admin):
+            check(client, "GET", docpath, 404, headers=outsider)
+            check(client, "DELETE", docpath, 404, headers=outsider)
+            listed = check(client, "GET", API + "/documents", headers=outsider).json()
+            require(all(item["document_id"] != doc for item in listed),
+                    "Foreign document appeared in account listing")
+            check(client, "POST", API + "/analysis/jobs", 404, headers=outsider,
+                  json={"document_id": doc, "mode": "full_analysis",
+                        "jurisdiction": "IN", "contract_type": "service_agreement"})
+            check(client, "POST", API + "/chat/ask", 404, headers=outsider,
+                  json={"document_id": doc, "question": "What is the notice period?"})
+        print("PASS: upload, indexing and role-independent document isolation")
 
         # Invalid scope must be rejected before background job admission.
         check(client, "POST", API + "/analysis/jobs", 422, headers=user,
@@ -133,8 +143,11 @@ def run(args):
                     json={"document_id": doc, "mode": "full_analysis",
                           "jurisdiction": "IN", "contract_type": "service_agreement"}).json()["job_id"]
         print("Synthetic analysis job ID:", job)
-        check(client, "GET", API + "/analysis/jobs/" + job, (403, 404), headers=other)
-        check(client, "GET", API + "/reports/" + job + "/pdf", (403, 404), headers=other)
+        for outsider in (other, admin):
+            for path in ("/analysis/jobs/" + job, "/reports/" + job,
+                         "/reports/" + job + "/pdf", "/reports/" + job + "/markdown",
+                         "/risks/" + job, "/compliance/" + job):
+                check(client, "GET", API + path, 404, headers=outsider)
         result = resolve_job(client, job, user, admin, args.timeout, args.approve_synthetic_review)
         summary = result.get("summary") or {}
         require(summary.get("status") in {"ok", "ok_with_gaps"}, "No verified summary")

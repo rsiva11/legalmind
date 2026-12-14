@@ -29,6 +29,8 @@ const VALID_ROLES = new Set([
 function validateUser(user) {
   if (
     !user ||
+    typeof user.user_id !== "string" ||
+    !user.user_id ||
     !VALID_ROLES.has(user.role) ||
     user.is_active === false
   ) {
@@ -75,7 +77,7 @@ export function AuthProvider({ children }) {
           setUser(null);
         }
       } finally {
-        if (active) {
+        if (active && generation.current === currentGeneration) {
           setLoading(false);
         }
       }
@@ -90,6 +92,8 @@ export function AuthProvider({ children }) {
 
   async function authenticate(action, payload) {
     const requestGeneration = ++generation.current;
+    setToken(null);
+    setUser(null);
 
     try {
       const data = await action(payload);
@@ -104,6 +108,11 @@ export function AuthProvider({ children }) {
         );
       }
 
+      if (typeof data.access_token !== "string" || !data.access_token) {
+        throw new Error("Authentication response did not contain a valid session.");
+      }
+
+      setToken(data.access_token);
       setUser(profile);
 
       return profile;
@@ -116,6 +125,10 @@ export function AuthProvider({ children }) {
       }
 
       throw error;
+    } finally {
+      if (requestGeneration === generation.current) {
+        setLoading(false);
+      }
     }
   }
 
