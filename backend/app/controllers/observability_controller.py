@@ -12,6 +12,7 @@ from app.observability.monitoring import SystemHealthReport
 from app.orchestration.orchestrator import Orchestrator
 from app.schemas.performance import JobPerformanceReport
 from app.services.monitoring_service import MonitoringService
+from app.services.historical_observability import historical_job_snapshot
 from app.services.observability_service import (
     ObservabilityError,
     ObservabilityService,
@@ -107,6 +108,14 @@ class ObservabilityController:
         return self._observability.list_traces(
             limit, **({"window": window} if window is not None else {})
         )
+
+    async def history_metrics(self, response: Response, window):
+        self._protect(response)
+        return await historical_job_snapshot(window)
+
+    async def trace_history(self, response: Response, limit: int, window):
+        self._protect(response)
+        return await self._observability.trace_history(limit, window)
 
     async def trace_waterfall(
         self,

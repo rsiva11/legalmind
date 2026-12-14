@@ -30,6 +30,7 @@ from app.agents.verification.agent import VerificationAgent
 from app.agents.verification.schemas import VerificationInput
 from app.business_logic.compliance_rules import load_rules
 from app.business_logic.risk_rules import load_risk_rules
+from app.agents.risk.recovery import RiskFactRecoveryAgent, RecoveryInput, recovery_fields
 from app.business_logic.escalation_rules import (
     error_decision,
     evaluate_escalation,
@@ -1205,6 +1206,25 @@ async def _full_analysis(
     if contract is None:
         return
 
+    # Supplemental evidence is obtained before the mandatory verification.
+    # Custom/injected test retrieval and contract agents remain isolated.
+    if deps.analysis_context is build_analysis_context and isinstance(deps.contract, ContractAgent):
+        fields = recovery_fields(contract, risk_rules)
+        if fields:
+            original_findings = len(context.guardrail_findings)
+            recovery = await _run_agent(
+                state, RiskFactRecoveryAgent(),
+                lambda: RecoveryInput(document_id=doc, analysis=contract,
+                                      context=context, fields=fields),
+                fatal=False,
+            )
+            if recovery is not None:
+                contract, context = recovery.analysis, recovery.context
+                extra_findings = context.guardrail_findings[original_findings:]
+                state.guardrail_findings.extend(extra_findings)
+                if any(finding.action == "block" for finding in extra_findings):
+                    state.warnings.append("Some supplemental evidence was withheld as suspicious and not used")
+
     state.contract = contract
 
     # Stage 3:
@@ -1347,6 +1367,7 @@ async def _full_analysis(
             compliance=state.compliance,
             risk=state.risk,
             include_overview=False,
+            verified_rule_recomputation=True,
         ),
     )
 

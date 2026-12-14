@@ -40,20 +40,29 @@ export function listAuditEvents(action = "") {
 }
 
 // Observability
-export const getObsHealth = () =>
-  apiRequest("/api/v1/observability/health");
+export const getObsHealth = (signal) =>
+  apiRequest("/api/v1/observability/health", { signal, cache: "no-store" });
 
-export const getObsMetrics = () =>
-  apiRequest("/api/v1/observability/metrics");
+export const getObsMetrics = (signal) =>
+  apiRequest("/api/v1/observability/metrics", { signal, cache: "no-store" });
 
-export const getObsAlerts = () =>
-  apiRequest("/api/v1/observability/alerts");
+export const getObsAlerts = (signal) =>
+  apiRequest("/api/v1/observability/alerts", { signal, cache: "no-store" });
 
 export const getObsTrace = () =>
   apiRequest("/api/v1/observability/trace");
 
-export const getObsCosts = (range) =>
-  apiRequest(`/api/v1/observability/costs${range ? `?${timeRangeParams(range)}` : ""}`);
+export const getObsCosts = (range, now, signal) =>
+  apiRequest(`/api/v1/observability/costs${range ? `?${timeRangeParams(range, now)}` : ""}`, { signal, cache: "no-store" });
+
+export const getObsHistoryMetrics = (range, now, signal) =>
+  apiRequest(`/api/v1/observability/history/metrics?${timeRangeParams(range, now)}`, { signal, cache: "no-store" });
+
+export const getObsTraceHistory = (limit, range, now, signal) => {
+  const params = timeRangeParams(range, now);
+  params.set("limit", String(limit));
+  return apiRequest(`/api/v1/observability/history/traces?${params}`, { signal, cache: "no-store" });
+};
 
 // NEW: List recent OpenTelemetry traces
 export const listObsTraces = (limit = 30, range) => {

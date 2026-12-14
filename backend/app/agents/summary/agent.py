@@ -13,6 +13,7 @@ from app.agents.contract.schemas import (
 )
 from app.agents.summary.schemas import (
     RiskSummary,
+    RiskRuleSummary,
     SummaryInput,
     SummaryLine,
     SummaryReport,
@@ -21,6 +22,9 @@ from app.agents.verification.projection import (
     project_verified_analysis,
 )
 from app.business_logic.scoring_engine import score_risks
+from app.agents.summary.risk_presentation import (
+    risk_title, risk_outcome, risk_reason, risk_gap, reader_risk_gap,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -635,6 +639,7 @@ def _risk(
         assessed = finding.outcome in {
             "triggered",
             "not_triggered",
+            "not_applicable",
         }
 
         unavailable = (
@@ -706,10 +711,25 @@ def _risk(
             pages,
         ))
 
-    assessed_count = (
-        score.triggered
-        + score.not_triggered
-    )
+    assessed_count = score.triggered + score.not_triggered
+    applicable_total = score.applicable_total if score.applicable_total is not None else score.rules_total
+    rule_outcomes = []
+    for finding in ordered:
+        supported = _supported(finding.evidence, safe_refs)
+        if finding.outcome == "not_applicable":
+            reason = "Excluded by an explicitly configured, evidence-supported applicability condition."
+        elif supported:
+            reason = finding.detail
+        elif finding.outcome == "unassessed":
+            reason = "Required contractual information was not established in available evidence."
+        else:
+            reason = "Required evidence is missing, withheld or not sufficiently verified; review the original contract."
+        rule_outcomes.append(RiskRuleSummary(
+            rule_id=finding.rule_id, rule_name=finding.rule_name,
+            outcome=finding.outcome, points=finding.points,
+            reason=reason,
+            citations=_cite(finding.evidence, pages) if supported else [],
+        ))
 
     if score.level == "not_assessed":
         note = (
@@ -720,8 +740,8 @@ def _risk(
 
     elif not score.complete:
         note = (
-            f"{assessed_count} of {score.rules_total} "
-            f"configured risk rules were assessed "
+            f"{assessed_count} of {applicable_total} "
+            f"applicable risk rules were assessed "
             f"({score.coverage:.1%} coverage). "
             f"The recorded {score.level} classification "
             f"and {score.total_points} points represent "
@@ -731,7 +751,7 @@ def _risk(
 
     else:
         note = (
-            f"All {score.rules_total} configured risk "
+            f"All {applicable_total} applicable risk "
             f"rules were assessed. The recorded risk "
             f"level is {score.level}, with "
             f"{score.total_points} risk points. "
@@ -739,6 +759,8 @@ def _risk(
             "legal or commercial risk was examined."
         )
 
+    if score.not_applicable:
+        note += f" {score.not_applicable} configured rule(s) were excluded by evidence-supported applicability conditions."
     gaps: list[str] = []
 
     if score.unassessed:
@@ -753,6 +775,10 @@ def _risk(
             "require human review."
         )
 
+    for item in rule_outcomes:
+        if item.outcome in {"unassessed", "needs_review"}:
+            gaps.append(risk_gap(item.rule_name, item.reason))
+
     return RiskSummary(
         level=score.level,
         total_points=score.total_points,
@@ -760,6 +786,10 @@ def _risk(
         complete=score.complete,
         note=note,
         lines=_deduplicate_lines(lines),
+        rules_total=score.rules_total,
+        applicable_total=applicable_total,
+        not_applicable=score.not_applicable,
+        rule_outcomes=rule_outcomes,
     ), gaps
 
 
@@ -1033,6 +1063,7 @@ def _overview_for_report(
 def _reader_facing_gap(
     item: str,
 ) -> str | None:
+    item = reader_risk_gap(item)
     text = item.casefold()
 
     if "recommendations could not be generated" in text:
@@ -1182,6 +1213,13 @@ def render_markdown(report: SummaryReport) -> str:
                 "",
             ])
 
+        if report.risk is not None and report.risk.rule_outcomes:
+            out.extend(["## What we checked in your contract", ""])
+            for item in report.risk.rule_outcomes:
+                citations = f" | Evidence: {', '.join(item.citations)}" if item.citations else ""
+                out.append(f"- {risk_title(item.rule_name)}: {risk_outcome(item.outcome)} ({item.points} risk points). {risk_reason(item.reason)}{citations}")
+            out.append("")
+
         if report.suggestions:
             out.extend([
                 "## Potential issues requiring review",
@@ -1320,16 +1358,9 @@ class SummaryAgent(
             verification.withheld_finding_ids
         )
 
-        safe_refs = (
-            _verified_refs(
-                data.analysis,
-                verified,
-            )
-            - _unverified_refs(
-                data.analysis,
-                verified,
-            )
-        )
+        safe_refs = _verified_refs(data.analysis, verified)
+        if not data.verified_rule_recomputation:
+            safe_refs -= _unverified_refs(data.analysis, verified)
 
         key_facts = _key_facts(
             data.analysis,
