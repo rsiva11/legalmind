@@ -141,7 +141,7 @@ function QuickAction({
   );
 }
 
-function Hero({ firstName }) {
+function Hero({ isAdmin }) {
   return (
     <section className="lm-hero min-h-[260px] p-6 sm:p-9 xl:p-10">
       <div
@@ -156,16 +156,16 @@ function Hero({ firstName }) {
         </div>
 
         <h2 className="mt-5 text-3xl font-black leading-tight sm:text-4xl xl:text-5xl">
-          Make every
+          Understand contracts.
           <span className="block text-[#b8ff5d]">
-            contract count.
+            Make informed decisions.
           </span>
         </h2>
 
         <p className="mt-4 max-w-lg text-sm leading-7 text-zinc-400">
-          Welcome, {firstName}. Upload contracts,
-          uncover obligations and risks, and
-          explore evidence-grounded legal analysis.
+          {isAdmin
+            ? "Explore your contracts, identify obligations and risks, and review flagged analyses before release."
+            : "Upload a contract to understand its key terms, obligations and potential risks in plain English. Ask questions and explore the supporting evidence."}
         </p>
 
         <div className="mt-7 flex flex-wrap gap-3">
@@ -698,18 +698,19 @@ export default function DashboardPage() {
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+        <div className="min-w-0 max-w-full">
           <p className="lm-eyebrow">
             Workspace overview
           </p>
 
-          <h1 className="lm-page-title mt-2">
-            Your legal command center
+          <h1 className="lm-page-title mt-2 break-words">
+            Welcome back, {firstName}.
           </h1>
 
           <p className="lm-page-description">
-            Manage documents, monitor analysis
-            readiness and access legal intelligence.
+            {isAdmin
+              ? "Manage your legal workspace, review analyses and oversee account access."
+              : "Your workspace for contract analysis, document management and legal assistance."}
           </p>
         </div>
 
@@ -744,7 +745,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <Hero firstName={firstName} />
+      <Hero isAdmin={isAdmin} />
 
       {(error || reviewError) && (
         <div

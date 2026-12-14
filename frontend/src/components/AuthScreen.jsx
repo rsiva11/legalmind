@@ -243,11 +243,11 @@ export default function AuthScreen() {
               </p>
 
               <h1 className="mt-3 text-3xl font-black text-zinc-950 sm:text-4xl">
-                Welcome back.
+                Welcome to LegalMind.
               </h1>
 
               <p className="mt-3 text-sm leading-relaxed text-slate-500">
-                Sign in to continue to your workspace.
+                Sign in to access your contracts, understand legal risks and continue your work securely.
               </p>
             </div>
 

@@ -159,6 +159,58 @@ function NavigationGroup({
   );
 }
 
+function SignOutDialog({ dialogRef, name, onConfirm }) {
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="sign-out-title"
+      aria-describedby="sign-out-description"
+      className="m-auto w-[calc(100%-2rem)] max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-black/55 backdrop:backdrop-blur-sm sm:p-7"
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-rose-50 text-rose-600">
+          <LogOut aria-hidden="true" className="h-6 w-6" />
+        </div>
+        <button
+          type="button"
+          aria-label="Close sign-out confirmation"
+          onClick={() => dialogRef.current?.close()}
+          className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          <X aria-hidden="true" className="h-5 w-5" />
+        </button>
+      </div>
+      <h2 id="sign-out-title" className="mt-5 text-xl font-extrabold tracking-tight">
+        Sign out of LegalMind?
+      </h2>
+      <p id="sign-out-description" className="mt-2 text-sm leading-6 text-slate-600">
+        {name ? `${name}, your session will end in this browser tab.` : "Your session will end in this browser tab."} You can sign in again to access your saved documents and analyses.
+      </p>
+      <p className="mt-3 text-sm leading-6 text-slate-500">
+        Make sure you have saved any unsaved changes before signing out.
+      </p>
+      <div className="mt-6 grid grid-cols-1 gap-3 border-t border-slate-100 pt-5 min-[360px]:grid-cols-2">
+        <button
+          type="button"
+          data-sign-out-cancel
+          onClick={() => dialogRef.current?.close()}
+          className="lm-btn-secondary min-h-11 w-full justify-center"
+        >
+          Stay signed in
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="lm-btn-danger min-h-11 w-full justify-center"
+        >
+          <LogOut aria-hidden="true" className="h-4 w-4" />
+          Sign out
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 export default function Layout() {
   const {
     user,
@@ -211,6 +263,7 @@ export default function Layout() {
   const menuButton = useRef(null);
   const closeButton = useRef(null);
   const sidebar = useRef(null);
+  const signOutDialog = useRef(null);
 
   const title =
     PAGE_TITLES[location.pathname] ||
@@ -236,6 +289,8 @@ export default function Layout() {
     closeButton.current?.focus();
 
     function onKeyDown(event) {
+      // The native modal owns keyboard navigation while it is open.
+      if (signOutDialog.current?.open || event.defaultPrevented) return;
       if (event.key === "Escape") {
         setMobileOpen(false);
         menuButton.current?.focus();
@@ -319,6 +374,14 @@ export default function Layout() {
 
   return (
     <div className={`lm-app-shell ${isChat ? "lm-app-shell-chat" : ""}`}>
+      <SignOutDialog
+        dialogRef={signOutDialog}
+        name={user?.full_name?.trim().split(/\s+/)[0]}
+        onConfirm={() => {
+          signOutDialog.current?.close();
+          logout();
+        }}
+      />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] lm-btn-primary"
@@ -463,7 +526,9 @@ export default function Layout() {
 
           <button
             type="button"
-            onClick={() => { if (window.confirm("Sign out of LegalMind?")) logout(); }}
+            onClick={() => { const dialog = signOutDialog.current; if (dialog && !dialog.open) { dialog.showModal(); dialog.querySelector("[data-sign-out-cancel]")?.focus(); } }}
+            aria-haspopup="dialog"
+            aria-label="Sign out"
             title="Sign out"
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 py-3 text-xs font-semibold text-zinc-300 transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
           >
