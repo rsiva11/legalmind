@@ -76,12 +76,14 @@ DEV_REVIEWER_API_KEY=
 
 Use a cryptographically random JWT secret of at least 32 characters (64 random hex characters is a suitable choice). Set the model TPM limit to the actual provider quota, not an arbitrary throughput target. If MongoDB runs on the host, use a container-reachable URI; container `localhost` is not the Windows host. A standard MongoDB installation without the required vector-search support is insufficient. The demo uses the existing test accounts, not default passwords or automated administrator creation. A fresh database needs administrator provisioning by its authorized operator before review tests can run; public registration is disabled. Administrators create accounts in User management. To provision the first administrator, run `python -m app.bootstrap_admin` from the backend directory using the configured database.
 
+For an existing installation using the previous Docker project name, follow the [one-time migration instructions](deployment/DEMO.md#migrate-an-existing-docker-installation) before starting the stack. The standalone monitoring project is optional and is not required for the full Docker deployment.
+
 3. Stop any local Uvicorn instance using the same database after its jobs finish, then build and start the stack.
 
 ```powershell
-docker compose -p legalmind-demo -f compose.demo.yml config --quiet
-docker compose -p legalmind-demo -f compose.demo.yml up -d --build --wait --wait-timeout 600
-docker compose -p legalmind-demo -f compose.demo.yml ps
+docker compose -p legalmind -f compose.demo.yml config --quiet
+docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
+docker compose -p legalmind -f compose.demo.yml ps
 Invoke-RestMethod http://127.0.0.1:8080/health
 ```
 

@@ -5,14 +5,48 @@ This is the validated localhost-only submission stack. It uses `APP_ENV=testing`
 From the repository root, stop any existing backend using the same database once jobs finish, then run:
 
 ```powershell
-docker compose -p legalmind-demo -f compose.demo.yml config --quiet
-docker compose -p legalmind-demo -f compose.demo.yml up -d --build --wait --wait-timeout 600
-docker compose -p legalmind-demo -f compose.demo.yml ps
+docker compose -p legalmind -f compose.demo.yml config --quiet
+docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
+docker compose -p legalmind -f compose.demo.yml ps
 Invoke-RestMethod http://127.0.0.1:8080/health
 Invoke-RestMethod http://127.0.0.1:16688/api/services
 ```
 
 Open http://127.0.0.1:8080 for the UI and http://127.0.0.1:16688 for Jaeger. FastAPI and Prometheus are not published to the host. The expected basic health status is `ok` with database `up`; Jaeger should list LegalMind after spans are exported.
+
+## Migrate an existing Docker installation
+
+Docker Compose project names cannot be changed in place. If upgrading an existing installation, finish active analysis jobs and stop any local backend using the same database. From the repository root, inspect the Compose projects first:
+
+```powershell
+docker compose ls -a
+```
+
+For a first-time migration only, the previous full-stack project used the old application name with a demonstration suffix. The old monitoring-only project used the application name without a suffix. Stop the old full stack, then the old monitoring-only stack if present, before creating the new full stack:
+
+```powershell
+$previousProject = 'legalmind' + '-demo'
+docker compose -p $previousProject -f compose.demo.yml down
+docker compose -p legalmind -f docker-compose.yml down
+docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
+docker compose -p legalmind -f compose.demo.yml ps
+Invoke-RestMethod http://127.0.0.1:8080/health
+```
+
+Do not run the old monitoring-only shutdown command again after the new full stack is created: both use the same project identity during the migration. For subsequent operations use the full-stack configuration shown above. If either shutdown fails, resolve the error before starting the replacement.
+
+No `down -v`, volume pruning, or database deletion is required. Keep the same private backend environment, MongoDB database, and upload bind mount. The new project creates its own named cache and Prometheus volumes; the old named volumes remain on disk, but their contents are not automatically migrated. Jaeger memory traces are lost on restart. Back up any monitoring data you need before migrating.
+
+## Optional standalone monitoring for local development
+
+The full stack already includes both Jaeger and Prometheus. Do not start a second monitoring stack for normal Docker operation. To monitor a backend running directly on the host instead, use the separate project:
+
+```powershell
+docker compose -p legalmind-monitoring -f docker-compose.yml up -d
+docker compose -p legalmind-monitoring -f docker-compose.yml down
+```
+
+The standalone project scrapes the host backend on port 8000 and exposes Jaeger on loopback ports 16687/4318 and Prometheus on loopback port 9090. It has separate named volumes and does not replace the full application's internal monitoring.
 
 ## Live smoke test
 
@@ -37,14 +71,14 @@ Approval is restricted to the smoke test's synthetic job. Use `--cleanup` only i
 
 ```powershell
 # From the repository root
-docker compose -p legalmind-demo -f compose.demo.yml logs --tail 80 backend
-docker compose -p legalmind-demo -f compose.demo.yml logs --tail 50 jaeger
+docker compose -p legalmind -f compose.demo.yml logs --tail 80 backend
+docker compose -p legalmind -f compose.demo.yml logs --tail 50 jaeger
 ```
 
 The previous Badger-backed Jaeger configuration failed with `/badger/key: permission denied`. The corrected compose file uses in-memory storage and retains the existing volume declaration without mounting it. Recreate only Jaeger when changing its configuration:
 
 ```powershell
-docker compose -p legalmind-demo -f compose.demo.yml up -d --no-deps --force-recreate jaeger
+docker compose -p legalmind -f compose.demo.yml up -d --no-deps --force-recreate jaeger
 ```
 
 Traces are lost on Jaeger restart; existing database records and uploads are separate. Jaeger v1 is end-of-life; migrate to a supported version for production.
@@ -56,7 +90,7 @@ If MongoDB is on the Windows host, use a Docker-reachable URI (typically `host.d
 From the root, after jobs finish:
 
 ```powershell
-docker compose -p legalmind-demo -f compose.demo.yml down
+docker compose -p legalmind -f compose.demo.yml down
 ```
 
 Do not use `down -v` unless intentional deletion of named volumes is authorized. Maintain one backend process against the test database; orphan recovery is not distributed. For commercial release, complete approved rule governance, legal accuracy, performance, TLS, image scanning, persistent supported tracing and backup validation.

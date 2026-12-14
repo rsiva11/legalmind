@@ -2,6 +2,8 @@
 # LegalMind Docker demonstration deployment.
 # Localhost only. Do not expose directly to the internet.
 
+name: legalmind
+
 services:
   backend:
     build:

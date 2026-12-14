@@ -1,6 +1,6 @@
 # Deployment architecture
 
-The validated submission deployment is a **local testing environment**, not a public cloud release. The compose project is `legalmind-demo` and the configuration is `compose.demo.yml`.
+The validated submission deployment is a **local testing environment**, not a public cloud release. The Compose project is `legalmind` and the configuration is `compose.demo.yml`. The optional `docker-compose.yml` configuration is named `legalmind-monitoring` and is intended only for monitoring a host-run backend; it is not needed for the full application.
 
 ```mermaid
 flowchart LR
