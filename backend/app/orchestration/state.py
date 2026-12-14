@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.agents.base_agent import AgentResult
+from app.orchestration.analysis_progress import AnalysisProgress
 from app.agents.compliance.schemas import ComplianceReport
 from app.agents.contract.schemas import ContractAnalysis
 from app.agents.document_qa.schemas import DocumentAnswer
@@ -86,6 +87,7 @@ class WorkflowState(BaseModel):
     status: Literal["running", "completed", "failed"] = "running"
     failed_step: str | None = None
     steps: list[StepRecord] = []
+    analysis_progress: AnalysisProgress | None = None
     warnings: list[str] = []
     document_withheld_count: int = 0  # passages withheld at upload time (document guardrail)
     guardrail_findings: list[GuardrailFinding] = []

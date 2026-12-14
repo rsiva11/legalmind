@@ -16,6 +16,7 @@ from app.business_logic.recommendation_engine import Recommendation
 from app.config import get_settings
 from app.llm.model_config import calculate_cost_usd
 from app.orchestration.task_manager import Job
+from app.orchestration.analysis_progress import AnalysisProgressSnapshot
 from app.schemas.review import Review
 
 
@@ -191,6 +192,8 @@ class ReleasedResult(BaseModel):
     )
 
     orchestration: OrchestrationSummary | None = None
+
+    progress: AnalysisProgressSnapshot | None = None
 
 
 def _public(answer):
@@ -1015,6 +1018,25 @@ def _finalize_summary(
     )
 
 
+def _public_analysis_progress(job: Job) -> AnalysisProgressSnapshot | None:
+    """Only fixed stage identifiers, statuses and timestamps may be released."""
+    if job.workflow != "full_analysis":
+        return None
+    if job.status in {"queued", "running"}:
+        return job.live_progress or AnalysisProgressSnapshot(job_status=job.status)
+    state = job.result
+    if (
+        state is not None
+        and state.request_id == job.job_id
+        and state.workflow == job.workflow
+        and state.document_id == job.document_id
+        and not (job.initiator_id and state.initiator_id and job.initiator_id != state.initiator_id)
+        and state.analysis_progress is not None
+    ):
+        return state.analysis_progress.snapshot(job.status)
+    return AnalysisProgressSnapshot(job_status=job.status)
+
+
 def released_view(
     job: Job,
     review: Review | None,
@@ -1027,6 +1049,7 @@ def released_view(
         "job_id": job.job_id,
 
         "workflow": job.workflow,
+        "progress": _public_analysis_progress(job),
     }
 
     def restricted(

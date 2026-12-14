@@ -47,6 +47,7 @@ from app.observability.tracing import (
 from app.orchestration.execution_context import ExecutionContext
 from app.orchestration.research_query import build_research_query
 from app.orchestration.state import WorkflowState
+from app.orchestration.analysis_progress import AnalysisProgress, track_stage
 from app.orchestration.verified_evaluation import (
     apply_verified_evaluation,
 )
@@ -195,6 +196,21 @@ async def _invoke_agent(
         )
 
 
+async def _invoke_tracked_agent(
+    state: WorkflowState,
+    agent: Any,
+    build_input: Callable[[], Any],
+    *,
+    name: str | None = None,
+) -> AgentResult:
+    """Record live status without changing agent outcomes or execution order."""
+    with track_stage(state, name or agent.name) as stage:
+        result = await _invoke_agent(agent, build_input, name=name)
+        if stage is not None and result.status != "ok":
+            stage.status = "failed"
+        return result
+
+
 async def _run_agent(
     state: WorkflowState,
     agent: Any,
@@ -204,7 +220,8 @@ async def _run_agent(
 ):
     """Run and record one workflow agent."""
 
-    result = await _invoke_agent(
+    result = await _invoke_tracked_agent(
+        state,
         agent,
         build_input,
     )
@@ -258,7 +275,8 @@ async def _run_parallel_agents(
 
         tasks = [
             group.create_task(
-                _invoke_agent(
+                _invoke_tracked_agent(
+                    state,
                     agent,
                     build_input,
                     name=name,
@@ -1155,10 +1173,10 @@ async def _full_analysis(
     # Stage 1:
     # Retrieve evidence and load governed rules
     # concurrently, before any extraction LLM call.
-    preparation = await _prepare_full_analysis(
-        state,
-        deps,
-    )
+    with track_stage(state, "preparation") as stage:
+        preparation = await _prepare_full_analysis(state, deps)
+        if stage is not None and preparation is None:
+            stage.status = "failed"
 
     if preparation is None:
         return
@@ -1302,11 +1320,14 @@ async def _full_analysis(
     # Stage 6:
     # Recalculate governed outcomes using verified
     # contractual findings and original validated rules.
-    verified = apply_verified_evaluation(
-        state,
-        compliance_rules=compliance_rules,
-        risk_rules=risk_rules,
-    )
+    with track_stage(state, "verified_evaluation") as stage:
+        verified = apply_verified_evaluation(
+            state,
+            compliance_rules=compliance_rules,
+            risk_rules=risk_rules,
+        )
+        if stage is not None and not verified:
+            stage.status = "failed"
 
     if not verified:
         return
@@ -1339,11 +1360,10 @@ async def _full_analysis(
 
     # Stage 8:
     # Final fail-closed output screening.
-    _screen(
-        state,
-        deps,
-        context,
-    )
+    with track_stage(state, "final_screening") as stage:
+        _screen(state, deps, context)
+        if stage is not None and state.status == "failed":
+            stage.status = "failed"
 
 
 _RUNNERS = {
@@ -1381,6 +1401,11 @@ async def run_workflow(
     if deps is None:
 
         deps = WorkflowDeps()
+
+    if state.workflow == "full_analysis":
+        state.analysis_progress = AnalysisProgress.create(
+            include_research=deps.include_analysis_research,
+        )
 
     ctx = ExecutionContext.begin(
         state.request_id,

@@ -38,7 +38,8 @@ import {
   downloadReportMarkdown,
 } from "../api/analysis";
 
-import OrchestrationPipeline, { ExecutionNodes } from "./OrchestrationPipeline";
+import OrchestrationPipeline from "./OrchestrationPipeline";
+import LiveAgentPipeline from "./LiveAgentPipeline";
 
 
 /* -------------------------------------------------------------------------- */
@@ -987,7 +988,6 @@ function StatusPanel({
             </p>
           </div>
         </div>
-        <ExecutionNodes steps={result?.orchestration?.steps} running />
       </div>
     );
   }
@@ -2618,7 +2618,10 @@ export default function ContractAnalysisReport({
           </p>
         </header>
 
-        <div className="p-5 sm:p-7">
+        <div className="space-y-4 p-5 sm:p-7">
+          {!error && (!result || result.status !== "released") && (
+            <LiveAgentPipeline result={result} />
+          )}
           <StatusPanel
             result={result}
             error={error}

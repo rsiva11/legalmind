@@ -26,6 +26,7 @@ from app.observability.tracing import (
     get_current_trace_id,
     trace_async_span,
 )
+from app.orchestration.analysis_progress import AnalysisProgressSnapshot
 from app.orchestration.state import (
     Workflow,
     WorkflowState,
@@ -125,6 +126,9 @@ class Job(BaseModel):
     failed_step: str | None = None
 
     result: WorkflowState | None = None
+
+    # Transient, read-only public metadata; never persisted as part of Job.
+    live_progress: AnalysisProgressSnapshot | None = Field(default=None, exclude=True)
 
 
 def _elapsed_ms(started: float) -> int:
@@ -433,11 +437,20 @@ class TaskManager:
             job_id
         )
 
-        return (
-            Job.model_validate(document)
-            if document is not None
-            else None
-        )
+        if document is None:
+            return None
+
+        job = Job.model_validate(document)
+        if job.workflow == "full_analysis" and job.status in {"queued", "running"}:
+            active = self._active_jobs.get(job_id)
+            progress = active[1].analysis_progress if active is not None else None
+            job.live_progress = (
+                progress.snapshot(job.status)
+                if progress is not None
+                else AnalysisProgressSnapshot(job_status=job.status)
+            )
+
+        return job
 
     async def recover_orphans(
         self,
