@@ -71,6 +71,7 @@ class TokenRateLimiter:
         self._events: deque[list[float]] = deque()
 
         self._lock = asyncio.Lock()
+        self._admission_lock = asyncio.Lock()
         self._changed = asyncio.Event()
 
         self._cooldown_until = 0.0
@@ -274,6 +275,59 @@ class TokenRateLimiter:
             )
 
     async def acquire(
+        self,
+        tokens: int,
+        *,
+        max_wait_seconds: float | None = None,
+    ) -> list[float]:
+        """Reserve tokens in FIFO order, with a deadline covering queue time.
+
+        The admission lock serializes waiting callers, not provider calls.
+        Reconciliation and cooldown updates remain able to wake the head.
+        Cancellation releases the admission lock automatically.
+        """
+        self._validate_reservation(tokens)
+        if max_wait_seconds is not None and (
+            not math.isfinite(max_wait_seconds) or max_wait_seconds < 0
+        ):
+            raise ValueError("Maximum waiting time must be finite and non-negative")
+
+        if max_wait_seconds is None:
+            async with self._admission_lock:
+                return await self._acquire_first(tokens)
+
+        # A zero budget permits immediate admission only. The asyncio timeout
+        # also prevents bypassing a queued waiter during lock handover.
+        if max_wait_seconds == 0:
+            if self._admission_lock.locked() or self.estimate_wait(tokens) > 0:
+                raise RateLimitWaitExceeded("Token admission deadline exceeded")
+            timeout = asyncio.timeout(0)
+            try:
+                async with timeout:
+                    async with self._admission_lock:
+                        if self.estimate_wait(tokens) > 0:
+                            raise RateLimitWaitExceeded("Token admission deadline exceeded")
+                        return await self._acquire_first(tokens)
+            except TimeoutError:
+                if timeout.expired():
+                    raise RateLimitWaitExceeded("Token admission deadline exceeded") from None
+                raise
+
+        started = self._clock()
+        timeout = asyncio.timeout(max_wait_seconds)
+        try:
+            async with timeout:
+                async with self._admission_lock:
+                    remaining = max_wait_seconds - (self._clock() - started)
+                    if remaining <= 0:
+                        raise RateLimitWaitExceeded("Token admission deadline exceeded")
+                    return await self._acquire_first(tokens, max_wait_seconds=remaining)
+        except TimeoutError:
+            if timeout.expired():
+                raise RateLimitWaitExceeded("Token admission deadline exceeded") from None
+            raise
+
+    async def _acquire_first(
         self,
         tokens: int,
         *,

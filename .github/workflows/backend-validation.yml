@@ -1,0 +1,48 @@
+name: Backend release validation
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: backend-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      APP_ENV: development
+      OTEL_ENABLED: 'false'
+      JWT_SECRET_KEY: ci-only-synthetic-secret-not-for-production
+      MONGODB_URI: ''
+      GROQ_API_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements.lock.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.lock.txt -r backend/requirements.txt
+          python -m pip check
+      - name: Compile application and tests
+        run: python -m compileall -q backend/app tests/backend/unit scripts/release_smoke.py
+      - name: Backend regression suite
+        working-directory: backend
+        run: python -m pytest ../tests/backend/unit -q --strict-markers --junitxml=../backend-test-results.xml
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: backend-test-results.xml
+          if-no-files-found: warn
