@@ -1,5 +1,10 @@
 name: Frontend validation
 on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-validation.yml"
   pull_request:
     branches: [main]
     paths:

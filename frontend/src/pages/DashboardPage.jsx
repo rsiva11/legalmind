@@ -143,19 +143,19 @@ function QuickAction({
 
 function Hero({ isAdmin }) {
   return (
-    <section className="lm-hero min-h-[260px] p-6 sm:p-9 xl:p-10">
+    <section className="lm-hero lm-dashboard-hero min-h-[260px] p-6 sm:p-8 xl:p-10">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 lm-grid-pattern"
       />
 
-      <div className="relative z-10 max-w-2xl">
+      <div className="lm-dashboard-hero-content relative z-10 max-w-2xl min-w-0">
         <div className="inline-flex items-center gap-2 rounded-full border border-orange-500/20 bg-orange-500/10 px-3 py-1.5 text-[11px] font-bold text-orange-300">
           <Sparkles className="h-3.5 w-3.5" />
           AI-powered legal workspace
         </div>
 
-        <h2 className="mt-5 text-3xl font-black leading-tight sm:text-4xl xl:text-5xl">
+        <h2 className="mt-5 text-3xl font-extrabold leading-tight break-words sm:text-4xl">
           Understand contracts.
           <span className="block text-[#b8ff5d]">
             Make informed decisions.
@@ -189,7 +189,7 @@ function Hero({ isAdmin }) {
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute right-10 top-1/2 hidden h-60 w-60 -translate-y-1/2 place-items-center xl:grid"
+        className="lm-dashboard-art pointer-events-none absolute right-8 top-1/2 h-60 w-60 -translate-y-1/2 place-items-center"
       >
         <div className="absolute inset-0 rounded-full border border-orange-500/10" />
 

@@ -457,7 +457,7 @@ export default function Layout() {
 
         <nav
           aria-label="Main navigation"
-          className="flex-1 space-y-3 overflow-y-auto px-3 pb-4"
+          className="lm-navigation-scroll flex-1 min-h-0 space-y-3 overflow-y-auto px-3 pb-4"
         >
           <div className="hidden lg:flex justify-end pt-3">
             <button
@@ -546,7 +546,7 @@ export default function Layout() {
       </aside>
 
       <div className="lm-workspace">
-        <header className="sticky top-0 z-30 flex h-[64px] shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-xl sm:px-7">
+        <header className="lm-workspace-header sticky top-0 z-30 flex h-[64px] shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 backdrop-blur-xl sm:px-7">
           <div className="flex min-w-0 items-center gap-3">
             <button
               ref={menuButton}
@@ -606,7 +606,7 @@ export default function Layout() {
             <Outlet context={{ conversationHost, rememberedConversation, closeNavigation, openConversationNavigation: () => { setCollapsed(false); if (window.matchMedia("(max-width: 1023px)").matches) setMobileOpen(true); } }} />
           </div>
 
-          {!isChat && <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500">
+          {!isChat && <footer className="lm-workspace-footer mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500">
             <span>
               © {new Date().getFullYear()} LegalMind
             </span>

@@ -9,7 +9,6 @@ import {
 import { Link } from "react-router-dom";
 
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   ArrowRight,
@@ -249,11 +248,11 @@ function SecurityControls() {
   return (
     <section>
       <p className="lm-eyebrow">
-        Defense architecture
+        Application safeguards
       </p>
 
       <h2 className="mt-2 text-xl font-black">
-        Security control catalog
+        Security controls
       </h2>
 
       <p className="mt-2 text-xs leading-6 text-slate-500">
@@ -327,7 +326,7 @@ function AccessMatrix() {
       <header className="p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-lg font-extrabold">
           <KeyRound className="h-5 w-5 text-orange-500" />
-          Role authorization matrix
+          Account permissions
         </h2>
 
         <p className="mt-2 text-xs leading-6 text-slate-500">
@@ -424,9 +423,7 @@ function SecurityAlerts({ alerts, loading }) {
           <CheckCircle2 className="mt-1 h-4 w-4 shrink-0" />
 
           <p>
-            No active alerts were reported.
-            This does not establish that all
-            security controls are functioning.
+            No active operational alerts were reported. This is not a full security assessment.
           </p>
         </div>
       ) : (
@@ -460,76 +457,6 @@ function SecurityAlerts({ alerts, loading }) {
         Open observability
         <ArrowRight className="h-4 w-4" />
       </Link>
-    </section>
-  );
-}
-
-function RecentActivity({ events, loading }) {
-  return (
-    <section className="lm-card p-5 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-lg font-extrabold">
-          <History className="h-5 w-5 text-orange-500" />
-          Recent audit activity
-        </h2>
-
-        <Link
-          to="/audit"
-          className="inline-flex items-center gap-2 text-xs font-bold text-orange-600"
-        >
-          View audit history
-          <ArrowRight className="h-4 w-4" />
-        </Link>
-      </header>
-
-      {loading ? (
-        <div className="mt-5 space-y-3">
-          <div className="lm-skeleton h-16" />
-          <div className="lm-skeleton h-16" />
-          <div className="lm-skeleton h-16" />
-        </div>
-      ) : events === null ? (
-        <EmptyState
-          title="Audit activity unavailable"
-          description="Refresh the dashboard to retrieve audit records."
-        />
-      ) : events.length === 0 ? (
-        <EmptyState
-          title="No audit activity returned"
-          description="Recorded operations will appear here when available."
-        />
-      ) : (
-        <div className="mt-5 space-y-3">
-          {events.slice(0, 8).map(
-            (event, index) => (
-              <article
-                key={`${event.audit_id}-${index}`}
-                className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 transition-colors hover:border-orange-200"
-              >
-                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-orange-50 text-orange-500">
-                  <Activity className="h-4 w-4" />
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <p className="break-words text-xs font-extrabold capitalize">
-                    {pretty(event.action)}
-                  </p>
-
-                  <p className="mt-2 break-all text-[11px] text-slate-500">
-                    {event.actor_id || "Unknown actor"}
-                    {" · "}
-                    {event.actor_role || "Unknown role"}
-                  </p>
-
-                  <p className="mt-2 text-[10px] text-slate-400">
-                    {formatDate(event.created_at)}
-                  </p>
-                </div>
-              </article>
-            )
-          )}
-        </div>
-      )}
     </section>
   );
 }
@@ -652,7 +579,7 @@ function GovernanceWorkspace() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="lm-eyebrow">
-            Enterprise trust and oversight
+            Security overview
           </p>
 
           <h1 className="lm-page-title mt-2">
@@ -660,9 +587,7 @@ function GovernanceWorkspace() {
           </h1>
 
           <p className="lm-page-description">
-            Monitor governance controls,
-            authorization and accountable
-            AI operations.
+            Understand access permissions, review requirements and application safeguards.
           </p>
         </div>
 
@@ -744,17 +669,10 @@ function GovernanceWorkspace() {
 
       <AccessMatrix />
 
-      <div className="grid items-start gap-5 xl:grid-cols-2">
-        <SecurityAlerts
-          alerts={data.alerts}
-          loading={loading && data.alerts === null}
-        />
-
-        <RecentActivity
-          events={data.audits}
-          loading={loading && data.audits === null}
-        />
-      </div>
+      <SecurityAlerts
+        alerts={data.alerts}
+        loading={loading && data.alerts === null}
+      />
 
       <footer className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-5">
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-orange-500" />

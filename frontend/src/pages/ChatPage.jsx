@@ -570,26 +570,26 @@ function WelcomeScreen({
     : GENERAL_STARTERS;
 
   return (
-    <div className="mx-auto flex min-h-[420px] max-w-2xl flex-col justify-center py-8">
+    <div className="mx-auto flex min-h-[min(420px,100%)] max-w-2xl flex-col justify-center py-6 sm:py-8">
       <div className="text-center">
         <div className="mx-auto flex w-fit motion-safe:animate-float-slow">
           <AssistantAvatar large />
         </div>
 
         <p className="mt-6 text-[10px] font-black uppercase tracking-[0.2em] text-orange-500">
-          Intelligent legal workspace
+          Start a conversation
         </p>
 
         <h2 className="mt-3 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
           {documentMode
             ? "Understand your contract."
-            : "How can I assist you today?"}
+            : "What would you like to know?"}
         </h2>
 
         <p className="mx-auto mt-4 max-w-md text-xs leading-7 text-slate-500 sm:text-sm">
           {documentMode
             ? "Ask questions about the selected document and inspect the supporting evidence returned by the analysis workflow."
-            : "Explore legal concepts, contractual obligations and Indian legal information."}
+            : "Ask about legal concepts, contract terms and Indian law, or choose a document to ask about its contents."}
         </p>
       </div>
 
@@ -1563,110 +1563,78 @@ function ChatWorkspace({ isAdmin, owner }) {
         />, conversationHost)}
       <div className="lm-chat-body">
         <section className="lm-chat-section">
-          <header className="border-b border-slate-100 p-4 sm:p-5">
-            <div className="flex items-center gap-3">
-              {!conversationHost && (
-                <button
-                  type="button"
-                  onClick={openConversationNavigation}
-                  aria-label="Show conversation history"
-                  className="rounded-xl border border-slate-200 p-2.5 text-slate-600 hover:border-orange-200 hover:text-orange-500"
-                >
-                  <PanelLeft className="h-5 w-5" />
-                </button>
-              )}
-
-              <AssistantAvatar />
-
-              <div className="min-w-0 flex-1">
-                <h2 className="truncate text-sm font-extrabold">
-                  {activeSession?.title ||
-                    "LegalMind Assistant"}
-                </h2>
-
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {documentId
-                    ? "Document Q&A"
-                    : "General legal assistance"}
-                </p>
+          <header className="lm-chat-toolbar">
+            <div className="lm-chat-toolbar-row">
+              <div className="lm-chat-toolbar-leading">
+                {!conversationHost && (
+                  <button
+                    type="button"
+                    onClick={openConversationNavigation}
+                    aria-label="Show conversation history"
+                    title="Conversation history"
+                    className="lm-chat-tool-button"
+                  >
+                    <PanelLeft aria-hidden="true" className="h-5 w-5" />
+                  </button>
+                )}
+                {activeId ? (
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-semibold text-slate-900" title={activeSession?.title || "Conversation"}>
+                      {activeSession?.title || "Conversation"}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {documentId ? "Document conversation" : "General conversation"}
+                    </p>
+                  </div>
+                ) : null}
               </div>
 
-              {activeId && (
-                <button
-                  type="button"
-                  disabled={busy || sessionLoading}
-                  onClick={refreshSession}
-                  aria-label="Refresh conversation"
-                  className="rounded-xl border border-slate-200 p-2.5 text-slate-500 hover:border-orange-200 hover:text-orange-500 disabled:opacity-40"
-                >
-                  <RefreshCw
-                    className={`h-4 w-4 ${
-                      sessionLoading
-                        ? "animate-spin"
-                        : ""
-                    }`}
-                  />
-                </button>
-              )}
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3">
-                <FileText className="h-4 w-4 shrink-0 text-orange-500" />
-
-                <select
-                  aria-label="Conversation document"
-                  value={documentId}
-                  disabled={
-                    Boolean(activeId) ||
-                    busy ||
-                    documentsLoading
-                  }
-                  onChange={(event) =>
-                    setSelectedDocId(
-                      event.target.value
-                    )
-                  }
-                  className="min-w-0 flex-1 bg-transparent py-3 text-xs font-semibold text-slate-700 outline-none disabled:opacity-70"
-                >
-                  <option value="">
-                    General legal assistant
-                  </option>
-
-                  {documentId &&
-                    !selectedDocument && (
-                      <option value={documentId}>
-                        Linked document ({documentId})
-                      </option>
+              <div className="lm-chat-toolbar-actions">
+                <div className="lm-chat-context-select">
+                  {documentId ? <FileText aria-hidden="true" className="h-4 w-4 shrink-0 text-orange-600" /> : <MessageSquare aria-hidden="true" className="h-4 w-4 shrink-0 text-orange-600" />}
+                  <select
+                    id="chat-context"
+                    aria-label="Choose conversation context"
+                    aria-describedby={activeId ? "chat-context-help" : undefined}
+                    value={documentId}
+                    disabled={Boolean(activeId) || busy || documentsLoading}
+                    onChange={(event) => setSelectedDocId(event.target.value)}
+                    title={selectedDocument?.original_filename || (documentId ? "Linked document" : "General legal assistant")}
+                  >
+                    <option value="">General legal assistant</option>
+                    {documentId && !selectedDocument && (
+                      <option value={documentId}>Linked document</option>
                     )}
+                    {documents.map((document) => (
+                      <option key={document.document_id} value={document.document_id}>
+                        {document.original_filename || "Untitled document"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                  {documents.map((document) => (
-                    <option
-                      key={document.document_id}
-                      value={document.document_id}
-                    >
-                      {document.original_filename ||
-                        document.document_id}
-                    </option>
-                  ))}
-                </select>
+                {activeId ? (
+                  <button
+                    type="button"
+                    disabled={busy || sessionLoading}
+                    onClick={refreshSession}
+                    aria-label="Refresh conversation"
+                    title="Refresh conversation"
+                    className="lm-chat-tool-button"
+                  >
+                    <RefreshCw aria-hidden="true" className={`h-4 w-4 ${sessionLoading ? "animate-spin" : ""}`} />
+                  </button>
+                ) : (
+                  <Link to="/upload" className="lm-chat-tool-button" aria-label="Upload contract" title="Upload contract">
+                    <FileText aria-hidden="true" className="h-4 w-4" />
+                    <span className="lm-chat-upload-label">Upload contract</span>
+                  </Link>
+                )}
               </div>
-
-              {!activeId && (
-                <Link
-                  to="/upload"
-                  className="inline-flex items-center gap-2 text-xs font-bold text-orange-600"
-                >
-                  Upload contract
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              )}
             </div>
-
             {activeId && (
-              <p className="mt-2 text-[10px] leading-5 text-slate-400">
-                Start a new conversation to change
-                the associated document.
+              <p id="chat-context-help" className="lm-chat-context-help">
+                Start a new conversation to change its document.
               </p>
             )}
           </header>
@@ -1674,7 +1642,7 @@ function ChatWorkspace({ isAdmin, owner }) {
           <div
             ref={scrollRef}
             onScroll={(event) => { const el = event.currentTarget; followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96; }}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-7"
+            className="lm-chat-messages min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-7"
           >
             <div className="mx-auto max-w-3xl space-y-7">
               {error && (
