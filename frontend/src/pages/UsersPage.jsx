@@ -30,6 +30,9 @@ import {
 
 import {
   listUsers,
+  createUser,
+  resetUserPassword,
+  deleteUser,
   updateUserRole,
 } from "../api/governance";
 
@@ -634,7 +637,98 @@ function AccountDialog({
   );
 }
 
+function AccountActionDialog({ action, account, onClose, onComplete }) {
+  const dialog = useRef(null);
+  const lock = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("user");
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const creating = action === "create";
+  const deleting = action === "delete";
+  const title = creating ? "Create new user" : deleting ? "Delete account" : "Reset password";
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+    return () => { if (element?.open) element.close(); };
+  }, []);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (lock.current) return;
+    setError("");
+    if (deleting ? confirmation !== account.email :
+        password.length < 8 || new TextEncoder().encode(password).length > 72 ||
+        password !== confirmation) {
+      setError(deleting ? "Enter the account email exactly to confirm deletion." :
+        "Passwords must match and contain at least 8 characters and at most 72 UTF-8 bytes.");
+      return;
+    }
+    lock.current = true;
+    setBusy(true);
+    try {
+      if (creating) await createUser({ full_name: name.trim(), email: email.trim(), role, password });
+      else if (deleting) await deleteUser(account.user_id);
+      else await resetUserPassword(account.user_id, password);
+      setPassword("");
+      setConfirmation("");
+      onComplete(creating ? "New user created." : deleting ? "Account deleted." : "Password reset. Previous sessions are no longer valid.");
+    } catch (err) {
+      setError(err?.message || "The request could not be completed.");
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog ref={dialog} aria-labelledby="account-action-title"
+      onCancel={(event) => { event.preventDefault(); if (!lock.current) onClose(); }}
+      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-xl backdrop:bg-black/50">
+      <h2 id="account-action-title" className="text-xl font-bold">{title}</h2>
+      <p className="mt-2 text-sm text-slate-600">
+        {creating ? "Set up an account and select its access level." :
+          deleting ? `Permanently remove sign-in access for ${account.email}. Existing documents and audit records are retained.` :
+          `Set a new password for ${account.email}. Existing sessions will be invalidated.`}
+      </p>
+      {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      <form onSubmit={submit} className="mt-5 space-y-4" aria-busy={busy}>
+        <fieldset disabled={busy} className="space-y-4">
+          {creating && <>
+            <label className="block text-sm font-semibold">Full name
+              <input className="lm-input mt-1 w-full" autoComplete="off" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label className="block text-sm font-semibold">Email address
+              <input className="lm-input mt-1 w-full" type="email" autoComplete="off" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} />
+            </label>
+            <label className="block text-sm font-semibold">Account role
+              <select className="lm-input mt-1 w-full" value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="user">Standard user</option><option value="admin">Administrator</option>
+              </select>
+            </label>
+          </>}
+          {!deleting && <label className="block text-sm font-semibold">New password
+            <input className="lm-input mt-1 w-full" type="password" autoComplete="new-password" required minLength={8} maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>}
+          <label className="block text-sm font-semibold">{deleting ? "Type the account email to confirm" : "Confirm password"}
+            <input className="lm-input mt-1 w-full" type={deleting ? "email" : "password"} autoComplete={deleting ? "off" : "new-password"} required value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+          </label>
+        </fieldset>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" disabled={busy} onClick={onClose} className="lm-btn-secondary">Cancel</button>
+          <button type="submit" disabled={busy} className={deleting ? "lm-btn-danger" : "lm-btn-primary"}>{busy ? "Saving..." : title}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 function UserWorkspace({ currentUser }) {
+  const [accountAction, setAccountAction] = useState(null);
   const [accounts, setAccounts] =
     useState(null);
 
@@ -965,18 +1059,20 @@ function UserWorkspace({ currentUser }) {
           </h1>
 
           <p className="lm-page-description">
-            Manage account roles,
-            administrative privileges and
-            application access.
+            Create accounts, reset passwords and manage who can access LegalMind.
           </p>
         </div>
 
+        <div className="flex flex-wrap gap-2">
+        <button type="button" className="lm-btn-primary" disabled={loading || saving || Boolean(selected) || Boolean(accountAction)} onClick={() => setAccountAction({ action: "create" })}>
+          Create new user
+        </button>
         <button
           type="button"
           disabled={
             loading ||
             saving ||
-            Boolean(selected)
+            Boolean(selected) || Boolean(accountAction)
           }
           onClick={refresh}
           className="lm-btn-secondary"
@@ -989,6 +1085,7 @@ function UserWorkspace({ currentUser }) {
 
           Refresh accounts
         </button>
+        </div>
       </header>
 
       <p className="flex items-center gap-2 text-xs text-slate-500">
@@ -1089,7 +1186,7 @@ function UserWorkspace({ currentUser }) {
                   setQuery(event.target.value);
                   setPage(1);
                 }}
-                placeholder="Search name, email or account ID..."
+                placeholder="Search name or email..."
                 className="lm-input"
                 style={{ paddingLeft: "2.5rem" }}
               />
@@ -1247,9 +1344,7 @@ function UserWorkspace({ currentUser }) {
                                 {account.email || "—"}
                               </p>
 
-                              <p className="mt-2 max-w-[250px] break-all font-mono text-[10px] text-slate-400">
-                                {account.user_id}
-                              </p>
+                              
                             </div>
                           </div>
                         </td>
@@ -1273,11 +1368,13 @@ function UserWorkspace({ currentUser }) {
                               Protected account
                             </span>
                           ) : (
+                            <div className="flex flex-wrap justify-end gap-2">
                             <button
                               type="button"
                               disabled={
                                 loading ||
                                 saving ||
+                                Boolean(accountAction) ||
                                 !currentUser.user_id
                               }
                               onClick={() =>
@@ -1286,8 +1383,11 @@ function UserWorkspace({ currentUser }) {
                               className="lm-btn-secondary"
                             >
                               <Settings2 className="h-4 w-4" />
-                              Manage
+                              Manage access
                             </button>
+                            <button type="button" className="lm-btn-secondary" disabled={loading || saving || Boolean(accountAction)} onClick={() => setAccountAction({ action: "reset", account })}>Reset password</button>
+                            <button type="button" className="lm-btn-danger" disabled={loading || saving || Boolean(accountAction)} onClick={() => setAccountAction({ action: "delete", account })}>Delete user</button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -1385,6 +1485,18 @@ function UserWorkspace({ currentUser }) {
         </div>
       </section>
 
+      {accountAction && (
+        <AccountActionDialog
+          action={accountAction.action}
+          account={accountAction.account}
+          onClose={() => setAccountAction(null)}
+          onComplete={(message) => {
+            setAccountAction(null);
+            refresh();
+            setSuccess(message);
+          }}
+        />
+      )}
       {selected && (
         <AccountDialog
           key={selected.user_id}

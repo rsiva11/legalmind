@@ -85,3 +85,14 @@ export function updateUserRole(userId, { role, is_active }) {
     body: JSON.stringify({ role, is_active }),
   });
 }
+
+export const createUser = (payload) => apiRequest("/api/v1/users", {
+  method: "POST", body: JSON.stringify(payload),
+});
+export const resetUserPassword = (userId, password) =>
+  apiRequest(`/api/v1/users/${encodeURIComponent(userId)}/reset-password`, {
+    method: "POST", body: JSON.stringify({ password }),
+  });
+export const deleteUser = (userId) => apiRequest(`/api/v1/users/${encodeURIComponent(userId)}`, {
+  method: "DELETE",
+});

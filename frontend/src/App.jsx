@@ -29,10 +29,6 @@ const LoginPage = lazy(
   () => import("./pages/LoginPage")
 );
 
-const RegisterPage = lazy(
-  () => import("./pages/RegisterPage")
-);
-
 const DashboardPage = lazy(
   () => import("./pages/DashboardPage")
 );
@@ -186,14 +182,7 @@ export default function App() {
               }
             />
 
-            <Route
-              path="/register"
-              element={
-                <GuestRoute>
-                  <RegisterPage />
-                </GuestRoute>
-              }
-            />
+            <Route path="/register" element={<Navigate to="/login" replace />} />
 
             <Route
               path="/"

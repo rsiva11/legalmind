@@ -7,7 +7,6 @@ import {
 import {
   ArrowRight,
   BrainCircuit,
-  CheckCircle2,
   Eye,
   EyeOff,
   Fingerprint,
@@ -17,11 +16,9 @@ import {
   Scale,
   ShieldCheck,
   Sparkles,
-  UserRound,
 } from "lucide-react";
 
 import {
-  Link,
   useNavigate,
 } from "react-router-dom";
 
@@ -177,19 +174,10 @@ function AuthField({
   );
 }
 
-export default function AuthScreen({
-  mode = "login",
-}) {
-  const isRegister = mode === "register";
-
-  const {
-    login,
-    register,
-  } = useAuth();
-
+export default function AuthScreen() {
+  const { login } = useAuth();
   const navigate = useNavigate();
 
-  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -207,22 +195,6 @@ export default function AuthScreen({
 
     setError("");
 
-    if (isRegister && !fullName.trim()) {
-      setError("Please enter your full name.");
-      return;
-    }
-
-    if (
-      isRegister &&
-      new TextEncoder().encode(password).length > 72
-    ) {
-      setError(
-        "Your password must not exceed 72 UTF-8 bytes."
-      );
-
-      return;
-    }
-
     submittingRef.current = true;
     setSubmitting(true);
 
@@ -232,14 +204,7 @@ export default function AuthScreen({
         password,
       };
 
-      if (isRegister) {
-        await register({
-          ...credentials,
-          full_name: fullName.trim(),
-        });
-      } else {
-        await login(credentials);
-      }
+      await login(credentials);
 
       navigate("/", {
         replace: true,
@@ -257,19 +222,6 @@ export default function AuthScreen({
     }
   }
 
-  const passwordRequirements = [
-    {
-      label: "At least 8 characters",
-      met: password.length >= 8,
-    },
-    {
-      label: "Within the supported password length",
-      met:
-        password.length > 0 &&
-        new TextEncoder().encode(password).length <= 72,
-    },
-  ];
-
   return (
     <main className="lm-auth-shell bg-[#f7f9f4] p-3 lg:grid lg:grid-cols-[1.05fr_1fr] lg:gap-4">
       <Showcase />
@@ -283,11 +235,7 @@ export default function AuthScreen({
           <div className="lm-card p-5 sm:p-7">
             <div className="mb-5">
               <div className="mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-orange-50 text-orange-600">
-                {isRegister ? (
-                  <UserRound className="h-6 w-6" />
-                ) : (
-                  <LockKeyhole className="h-6 w-6" />
-                )}
+                <LockKeyhole className="h-6 w-6" />
               </div>
 
               <p className="lm-eyebrow">
@@ -295,15 +243,11 @@ export default function AuthScreen({
               </p>
 
               <h1 className="mt-3 text-3xl font-black text-zinc-950 sm:text-4xl">
-                {isRegister
-                  ? "Create your account."
-                  : "Welcome back."}
+                Welcome back.
               </h1>
 
               <p className="mt-3 text-sm leading-relaxed text-slate-500">
-                {isRegister
-                  ? "Start reviewing contracts with LegalMind."
-                  : "Sign in to continue to your workspace."}
+                Sign in to continue to your workspace.
               </p>
             </div>
 
@@ -321,29 +265,7 @@ export default function AuthScreen({
               className="space-y-5"
               aria-busy={submitting}
             >
-              {isRegister && (
-                <AuthField
-                  id="auth-name"
-                  label="Full name"
-                  icon={UserRound}
-                >
-                  <input
-                    id="auth-name"
-                    name="full_name"
-                    type="text"
-                    autoComplete="name"
-                    required
-                    maxLength={200}
-                    value={fullName}
-                    disabled={submitting}
-                    onChange={(event) =>
-                      setFullName(event.target.value)
-                    }
-                    placeholder="Your full name"
-                    className="lm-input pl-12"
-                  />
-                </AuthField>
-              )}
+              
 
               <AuthField
                 id="auth-email"
@@ -379,15 +301,9 @@ export default function AuthScreen({
                       ? "text"
                       : "password"
                   }
-                  autoComplete={
-                    isRegister
-                      ? "new-password"
-                      : "current-password"
-                  }
+                  autoComplete="current-password"
                   required
-                  minLength={
-                    isRegister ? 8 : undefined
-                  }
+                  
                   value={password}
                   disabled={submitting}
                   onChange={(event) =>
@@ -420,34 +336,7 @@ export default function AuthScreen({
                 </button>
               </AuthField>
 
-              {isRegister && (
-                <div className="space-y-2 rounded-xl bg-slate-50 p-3">
-                  {passwordRequirements.map(
-                    ({ label, met }) => (
-                      <div
-                        key={label}
-                        className={`flex items-center gap-2 text-xs ${
-                          met
-                            ? "text-emerald-700"
-                            : "text-slate-500"
-                        }`}
-                      >
-                        <CheckCircle2
-                          className={`h-4 w-4 ${
-                            met
-                              ? "text-emerald-500"
-                              : "text-slate-300"
-                          }`}
-                        />
-
-                        {label}
-                      </div>
-                    )
-                  )}
-                </div>
-              )}
-
-              <button
+                            <button
                 type="submit"
                 disabled={submitting}
                 className="lm-btn-primary group min-h-12 w-full"
@@ -456,15 +345,11 @@ export default function AuthScreen({
                   <>
                     <Loader2 className="h-5 w-5 animate-spin" />
 
-                    {isRegister
-                      ? "Creating account..."
-                      : "Signing in..."}
+                    Signing in...
                   </>
                 ) : (
                   <>
-                    {isRegister
-                      ? "Create account"
-                      : "Sign in"}
+                    Sign in
 
                     <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                   </>
@@ -472,26 +357,7 @@ export default function AuthScreen({
               </button>
             </form>
 
-            <div className="mt-7 border-t border-slate-100 pt-6 text-center text-sm text-slate-500">
-              {isRegister
-                ? "Already have an account?"
-                : "New to LegalMind?"}
-
-              {" "}
-
-              <Link
-                to={
-                  isRegister
-                    ? "/login"
-                    : "/register"
-                }
-                className="font-bold text-orange-700 hover:underline"
-              >
-                {isRegister
-                  ? "Sign in"
-                  : "Create an account"}
-              </Link>
-            </div>
+            <p className="mt-6 border-t border-slate-100 pt-5 text-center text-sm text-slate-500">Need an account or password reset? Contact your administrator.</p>
           </div>
 
           <div className="mt-6 flex items-center justify-center gap-2 text-center text-xs text-slate-500">

@@ -1,11 +1,5 @@
-
 import AuthScreen from "../components/AuthScreen";
 
 export default function LoginPage() {
-  return (
-    <AuthScreen
-      key="login"
-      mode="login"
-    />
-  );
+  return <AuthScreen />;
 }

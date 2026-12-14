@@ -4,10 +4,8 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
-  ArrowUpRight,
   CheckCircle2,
   ChevronRight,
-  Clock3,
   FileText,
   History,
   Inbox,
@@ -20,9 +18,6 @@ import {
 
 import {
   decideReview,
-  escalateOverdueReviews,
-  escalateReview,
-  getOverdueReviews,
   getReviewDetail,
   getReviewQueue,
 } from "../api/governance";
@@ -618,7 +613,6 @@ function DecisionPanel({
   accountId,
   busy,
   onDecision,
-  onEscalate,
 }) {
   const [decision, setDecision] = useState("");
   const [note, setNote] = useState("");
@@ -675,11 +669,7 @@ function DecisionPanel({
     return (
       eligible &&
       review.status === "pending" &&
-      allowed.includes(value) &&
-      !(
-        selfReview &&
-        ["approve", "modify"].includes(value)
-      )
+      allowed.includes(value)
     );
   }
 
@@ -746,8 +736,7 @@ function DecisionPanel({
               <LockKeyhole className="h-5 w-5 shrink-0" />
 
               <p>
-                You initiated this analysis. Another
-                administrator must approve or modify it.
+                You initiated this analysis. You may review it yourself; your decision will be recorded in the audit history.
               </p>
             </div>
           )}
@@ -887,17 +876,7 @@ function DecisionPanel({
           </label>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
-            <button
-              type="button"
-              disabled={
-                busy || review.level === "senior"
-              }
-              onClick={onEscalate}
-              className="lm-btn-secondary"
-            >
-              <ArrowUpRight className="h-4 w-4" />
-              Escalate review
-            </button>
+            
 
             <button
               type="submit"
@@ -978,19 +957,15 @@ function ReviewHistory({ review }) {
 
 function QueueView({
   queue,
-  overdue,
   loading,
   busy,
   onOpen,
   onRefresh,
-  onEscalateOverdue,
 }) {
-  const [tab, setTab] = useState("pending");
   const [search, setSearch] = useState("");
   const [priority, setPriority] = useState("all");
 
-  const source =
-    tab === "overdue" ? overdue : queue;
+  const source = queue;
 
   const query = search.trim().toLowerCase();
 
@@ -1046,15 +1021,15 @@ function QueueView({
         </button>
       </header>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Metric
-          label="Loaded pending reviews"
+          label="Pending reviews"
           value={queue?.length}
           icon={Inbox}
         />
 
         <Metric
-          label="Loaded high-priority reviews"
+          label="High-priority reviews"
           value={
             queue?.filter(
               (item) => item.priority === "high"
@@ -1063,46 +1038,11 @@ function QueueView({
           icon={AlertTriangle}
         />
 
-        <Metric
-          label="Loaded overdue reviews"
-          value={overdue?.length}
-          icon={Clock3}
-        />
+        
       </div>
 
       <section className="lm-card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-5">
-          <div className="flex gap-2">
-            {["pending", "overdue"].map((value) => (
-              <button
-                key={value}
-                type="button"
-                disabled={busy}
-                aria-pressed={tab === value}
-                onClick={() => setTab(value)}
-                className={`rounded-lg px-4 py-2 text-sm font-semibold capitalize ${
-                  tab === value
-                    ? "bg-orange-100 text-orange-800"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                {value}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            disabled={
-              busy || loading || !overdue?.length
-            }
-            onClick={onEscalateOverdue}
-            className="lm-btn-secondary"
-          >
-            <ArrowUpRight className="h-4 w-4" />
-            Escalate overdue
-          </button>
-        </div>
+        <div className="border-b border-slate-100 p-5"><h2 className="text-lg font-bold">Pending review requests</h2><p className="mt-1 text-sm text-slate-500">Select a request to inspect the analysis and record a decision.</p></div>
 
         <div className="grid gap-3 border-b border-slate-100 p-5 sm:grid-cols-[1fr_180px]">
           <div className="relative">
@@ -1196,9 +1136,7 @@ function QueueView({
                     )}
                   </p>
 
-                  <p className="mt-2 break-all text-xs text-slate-500">
-                    Review ID: {item.review_id}
-                  </p>
+                  
 
                   <p className="mt-1 text-xs text-slate-500">
                     Submitted:{" "}
@@ -1218,7 +1156,6 @@ function QueueView({
 
 function ReviewWorkspace({ accountId }) {
   const [queue, setQueue] = useState(null);
-  const [overdue, setOverdue] = useState(null);
 
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] =
@@ -1242,42 +1179,10 @@ function ReviewWorkspace({ accountId }) {
     setLoading(true);
 
     try {
-      const results = await Promise.allSettled([
-        getReviewQueue(),
-        getOverdueReviews(),
-      ]);
-
-      if (
-        !mounted.current ||
-        generation !== queueGeneration.current
-      ) {
-        return;
-      }
-
-      const [pendingResult, overdueResult] =
-        results;
-
-      const pendingValid =
-        pendingResult.status === "fulfilled" &&
-        Array.isArray(pendingResult.value);
-
-      const overdueValid =
-        overdueResult.status === "fulfilled" &&
-        Array.isArray(overdueResult.value);
-
-      setQueue(
-        pendingValid ? pendingResult.value : null
-      );
-
-      setOverdue(
-        overdueValid ? overdueResult.value : null
-      );
-
-      if (!pendingValid || !overdueValid) {
-        setError(
-          "One or more review queues could not be loaded."
-        );
-      }
+      const result = await getReviewQueue();
+      if (!mounted.current || generation !== queueGeneration.current) return;
+      if (!Array.isArray(result)) throw new Error("Invalid review queue response.");
+      setQueue(result);
     } catch (err) {
       if (
         mounted.current &&
@@ -1432,38 +1337,6 @@ function ReviewWorkspace({ accountId }) {
     );
   }
 
-  function handleEscalate() {
-    const id = selected?.review?.review_id;
-
-    if (
-      !id ||
-      !window.confirm("Escalate this review request?")
-    ) {
-      return;
-    }
-
-    return mutate(
-      () => escalateReview(id),
-      "Review escalation successfully recorded."
-    );
-  }
-
-  function handleEscalateOverdue() {
-    if (
-      !overdue?.length ||
-      !window.confirm(
-        "Escalate eligible overdue review requests?"
-      )
-    ) {
-      return;
-    }
-
-    return mutate(
-      () => escalateOverdueReviews(),
-      "Overdue escalation request completed."
-    );
-  }
-
   const review = selected?.review;
 
   return (
@@ -1477,7 +1350,6 @@ function ReviewWorkspace({ accountId }) {
       {!selectedId ? (
         <QueueView
           queue={queue}
-          overdue={overdue}
           loading={loading}
           busy={busy}
           onOpen={openReview}
@@ -1485,9 +1357,6 @@ function ReviewWorkspace({ accountId }) {
             setError("");
             loadQueues();
           }}
-          onEscalateOverdue={
-            handleEscalateOverdue
-          }
         />
       ) : (
         <>
@@ -1562,10 +1431,7 @@ function ReviewWorkspace({ accountId }) {
                       {formatDate(review.created_at)}
                     </p>
 
-                    <p>
-                      Escalation tier:{" "}
-                      {pretty(review.level)}
-                    </p>
+                    
                   </div>
                 </details>
               </header>
@@ -1588,7 +1454,6 @@ function ReviewWorkspace({ accountId }) {
                     accountId={accountId}
                     busy={busy}
                     onDecision={handleDecision}
-                    onEscalate={handleEscalate}
                   />
                 </div>
                 <div className="min-w-0 space-y-5">

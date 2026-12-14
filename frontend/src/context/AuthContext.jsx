@@ -11,7 +11,6 @@ import {
   fetchCurrentUser,
   loginUser,
   logoutUser,
-  registerUser,
 } from "../api/auth";
 
 import {
@@ -139,13 +138,6 @@ export function AuthProvider({ children }) {
     );
   }
 
-  async function register(payload) {
-    return authenticate(
-      registerUser,
-      payload
-    );
-  }
-
   function logout() {
     generation.current += 1;
 
@@ -175,7 +167,6 @@ export function AuthProvider({ children }) {
         isSenior: isAdmin,
 
         login,
-        register,
         logout,
       }}
     >

@@ -15,11 +15,8 @@ import {
 
 import {
   Activity,
-  ArrowUpRight,
-  Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   DollarSign,
   FileText,
   History,
@@ -35,7 +32,6 @@ import {
   X,
 } from "lucide-react";
 
-import { getLastTraceId } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 
 const WORKSPACE = [
@@ -212,13 +208,6 @@ export default function Layout() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const [traceId, setTraceId] = useState(
-    getLastTraceId
-  );
-
-  const [copyStatus, setCopyStatus] = useState("");
-
-  const copyTimer = useRef(null);
   const menuButton = useRef(null);
   const closeButton = useRef(null);
   const sidebar = useRef(null);
@@ -238,27 +227,6 @@ export default function Layout() {
     .map((part) => part[0]?.toUpperCase())
     .join("");
 
-  useEffect(() => {
-    function onTrace(event) {
-      setTraceId(
-        event.detail || getLastTraceId()
-      );
-    }
-
-    window.addEventListener(
-      "legalmind:trace",
-      onTrace
-    );
-
-    return () => {
-      window.removeEventListener(
-        "legalmind:trace",
-        onTrace
-      );
-
-      clearTimeout(copyTimer.current);
-    };
-  }, []);
 
   useEffect(() => {
     if (!mobileOpen) {
@@ -348,26 +316,6 @@ export default function Layout() {
     if (to === "/chat") setCollapsed(false);
   }
 
-  async function copyTrace() {
-    if (!traceId) return;
-
-    clearTimeout(copyTimer.current);
-
-    try {
-      await navigator.clipboard.writeText(
-        traceId
-      );
-
-      setCopyStatus("Copied");
-    } catch {
-      setCopyStatus("Copy failed");
-    }
-
-    copyTimer.current = setTimeout(
-      () => setCopyStatus(""),
-      2000
-    );
-  }
 
   return (
     <div className={`lm-app-shell ${isChat ? "lm-app-shell-chat" : ""}`}>
@@ -515,7 +463,7 @@ export default function Layout() {
 
           <button
             type="button"
-            onClick={logout}
+            onClick={() => { if (window.confirm("Sign out of LegalMind?")) logout(); }}
             title="Sign out"
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 py-3 text-xs font-semibold text-zinc-300 transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
           >
@@ -559,43 +507,7 @@ export default function Layout() {
           </div>
 
           <div className="flex shrink-0 items-center gap-3">
-            {isAdmin && traceId && (
-              <div className="hidden items-center gap-1 xl:flex">
-                <button
-                  type="button"
-                  onClick={copyTrace}
-                  title={`Copy trace ID: ${traceId}`}
-                  className="flex items-center gap-2 rounded-xl border border-orange-100 bg-orange-50 px-3 py-2 text-xs font-medium text-orange-800 transition-colors hover:bg-orange-100"
-                >
-                  <Activity className="h-3.5 w-3.5" />
-
-                  <span className="font-mono">
-                    {traceId.slice(0, 10)}…
-                  </span>
-
-                  {copyStatus === "Copied" ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-
-                  <span
-                    role="status"
-                    className="sr-only"
-                  >
-                    {copyStatus}
-                  </span>
-                </button>
-
-                <NavLink
-                  to="/observability"
-                  aria-label="Open observability"
-                  className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-orange-50 hover:text-orange-700"
-                >
-                  <ArrowUpRight className="h-4 w-4" />
-                </NavLink>
-              </div>
-            )}
+            
 
             <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-bold text-slate-700 sm:inline-flex">
               {isAdmin ? (

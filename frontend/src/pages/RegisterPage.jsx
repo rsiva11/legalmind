@@ -1,11 +1,5 @@
-
-import AuthScreen from "../components/AuthScreen";
+import { Navigate } from "react-router-dom";
 
 export default function RegisterPage() {
-  return (
-    <AuthScreen
-      key="register"
-      mode="register"
-    />
-  );
+  return <Navigate to="/login" replace />;
 }
