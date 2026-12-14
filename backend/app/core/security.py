@@ -37,6 +37,7 @@ bearer_scheme = HTTPBearer(
 class Actor(BaseModel):
     actor_id: str
     role: Role
+    session_version: int = 0
 
 
 def hash_password(password: str) -> str:
@@ -82,6 +83,7 @@ def create_access_token(
     role: Role,
     *,
     expires_minutes: int | None = None,
+    session_version: int = 0,
 ) -> str:
     """Create a signed access token for a valid role."""
 
@@ -104,6 +106,7 @@ def create_access_token(
     payload = {
         "sub": user_id,
         "role": role,
+        "sv": session_version,
         "iat": now,
         "exp": now + timedelta(minutes=minutes),
     }
@@ -149,10 +152,11 @@ def decode_access_token(token: str) -> Actor | None:
     if not isinstance(role, str) or role not in VALID_ROLES:
         return None
 
-    return Actor(
-        actor_id=user_id,
-        role=role,
-    )
+    version = payload.get("sv", 0)
+    if type(version) is not int or version < 0:
+        return None
+
+    return Actor(actor_id=user_id, role=role, session_version=version)
 
 
 def configured_keys() -> dict[str, str]:
@@ -243,10 +247,10 @@ async def _validate_account(
             detail="This account is inactive",
         )
 
-    if profile.role != actor.role:
+    if profile.role != actor.role or getattr(profile, "session_version", 0) != actor.session_version:
         raise HTTPException(
             status_code=401,
-            detail="Account permissions changed. Please log in again.",
+            detail="Account access changed. Please log in again.",
             headers={
                 "WWW-Authenticate": "Bearer",
             },
@@ -255,6 +259,7 @@ async def _validate_account(
     return Actor(
         actor_id=profile.user_id,
         role=profile.role,
+        session_version=actor.session_version,
     )
 
 

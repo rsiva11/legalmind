@@ -193,21 +193,6 @@ class ReviewApplicationService:
                 "Analysis ownership cannot be verified",
             )
 
-        if (
-            actor.actor_id == owner_id
-            and decision.decision in (
-                "approve",
-                "modify",
-            )
-        ):
-            raise ReviewApplicationError(
-                403,
-                (
-                    "Administrators cannot approve or modify "
-                    "their own analysis"
-                ),
-            )
-
         if not job.result.needs_human_review:
             raise ReviewApplicationError(
                 409,
@@ -350,6 +335,7 @@ class ReviewApplicationService:
                 metadata={
                     "decision": decision.decision,
                     "status": result.status,
+                    "self_review": actor.actor_id == (job.initiator_id or job.result.initiator_id),
                 },
             )
 

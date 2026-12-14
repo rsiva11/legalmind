@@ -1,6 +1,6 @@
 """Authentication API route definitions."""
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends
 
 from app.controllers.auth_controller import AuthController
 from app.core.security import Actor, get_actor
@@ -8,26 +8,11 @@ from app.dependencies import get_auth_service
 from app.schemas.user import (
     TokenResponse,
     UserLoginRequest,
-    UserRegisterRequest,
     UserResponse,
 )
 from app.services.auth_service import AuthService
 
 router = APIRouter()
-
-
-@router.post(
-    "/register",
-    response_model=TokenResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def register(
-    body: UserRegisterRequest,
-    auth: AuthService = Depends(get_auth_service),
-) -> TokenResponse:
-    """Register a new user account."""
-
-    return await AuthController(auth).register(body)
 
 
 @router.post(

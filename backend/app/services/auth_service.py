@@ -22,7 +22,7 @@ from app.models.user import UserRecord
 from app.schemas.user import (
     TokenResponse,
     UserLoginRequest,
-    UserRegisterRequest,
+    AdminUserCreateRequest,
     UserResponse,
 )
 from app.utils.time_utils import utc_now
@@ -47,6 +47,8 @@ _MESSAGES = {
         "Cannot deactivate your own admin account"
     ),
     "invalid_role": "Unsupported user role",
+    "self_delete": "You cannot delete your own administrator account",
+    "self_reset": "Use another administrator to reset your password",
 }
 
 
@@ -98,6 +100,11 @@ class UserStore(Protocol):
     ) -> dict | None: ...
 
 
+    async def reset_password(self, user_id: str, password_hash: str) -> bool: ...
+
+    async def delete_user(self, user_id: str) -> bool: ...
+
+
 class AuthService:
     """Authentication and account business logic."""
 
@@ -120,6 +127,7 @@ class AuthService:
             token = create_access_token(
                 record.user_id,
                 record.role,
+                session_version=record.session_version,
             )
 
         except RuntimeError:
@@ -138,43 +146,38 @@ class AuthService:
             user=UserResponse.from_record(record),
         )
 
-    async def register(
-        self,
-        request: UserRegisterRequest,
-    ) -> TokenResponse:
-        """Create an account with the default user role."""
-
+    async def create_user(self, request: AdminUserCreateRequest) -> UserResponse:
+        """Provision a user without issuing a session for the new account."""
         record = UserRecord(
             user_id=uuid.uuid4().hex,
-            email=request.email.strip().lower(),
-            full_name=request.full_name.strip(),
-            role=USER,
-            password_hash=hash_password(
-                request.password,
-            ),
+            email=request.email,
+            full_name=request.full_name,
+            role=request.role,
+            password_hash=hash_password(request.password),
             created_at=self._now(),
         )
-
-        token_response = self._issue_token(record)
-
         try:
-            await self._store.create(
-                record.model_dump(mode="json"),
-            )
-
+            await self._store.create(record.model_dump(mode="json"))
         except UserAlreadyExistsError:
-            raise AuthError(
-                "email_exists",
-                status=409,
-            ) from None
+            raise AuthError("email_exists", status=409) from None
+        logger.info("User provisioned id=%s role=%s", record.user_id, record.role)
+        return UserResponse.from_record(record)
 
-        logger.info(
-            "User registered id=%s role=%s",
-            record.user_id,
-            record.role,
-        )
+    async def reset_password(
+        self, *, administrator_id: str, user_id: str, password: str
+    ) -> None:
+        if administrator_id == user_id:
+            raise AuthError("self_reset", status=400)
+        if not await self._store.reset_password(user_id, hash_password(password)):
+            raise AuthError("not_found", status=404)
+        logger.info("Password reset administrator=%s target=%s", administrator_id, user_id)
 
-        return token_response
+    async def delete_user(self, *, administrator_id: str, user_id: str) -> None:
+        if administrator_id == user_id:
+            raise AuthError("self_delete", status=400)
+        if not await self._store.delete_user(user_id):
+            raise AuthError("not_found", status=404)
+        logger.info("Account deleted administrator=%s target=%s", administrator_id, user_id)
 
     async def login(
         self,

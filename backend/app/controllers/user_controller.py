@@ -4,6 +4,8 @@ from fastapi import HTTPException
 
 from app.core.security import Actor
 from app.schemas.user import (
+    AdminUserCreateRequest,
+    PasswordResetRequest,
     UserResponse,
     UserRoleUpdateRequest,
 )
@@ -59,3 +61,22 @@ class UserController:
                 status_code=exc.status,
                 detail=exc.message,
             ) from None
+    async def create_user(self, actor: Actor, body: AdminUserCreateRequest) -> UserResponse:
+        try:
+            return await self._service.create_user(body)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from None
+
+    async def reset_password(self, actor: Actor, user_id: str, body: PasswordResetRequest) -> None:
+        try:
+            await self._service.reset_password(
+                administrator_id=actor.actor_id, user_id=user_id, password=body.password
+            )
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from None
+
+    async def delete_user(self, actor: Actor, user_id: str) -> None:
+        try:
+            await self._service.delete_user(administrator_id=actor.actor_id, user_id=user_id)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from None

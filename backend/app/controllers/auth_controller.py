@@ -6,7 +6,6 @@ from app.core.security import Actor
 from app.schemas.user import (
     TokenResponse,
     UserLoginRequest,
-    UserRegisterRequest,
     UserResponse,
 )
 from app.services.auth_service import (
@@ -32,18 +31,6 @@ class AuthController:
             status_code=exc.status,
             detail=exc.message,
         )
-
-    async def register(
-        self,
-        body: UserRegisterRequest,
-    ) -> TokenResponse:
-        """Register a new application user."""
-
-        try:
-            return await self._service.register(body)
-
-        except AuthError as exc:
-            raise self._translate_error(exc) from None
 
     async def login(
         self,

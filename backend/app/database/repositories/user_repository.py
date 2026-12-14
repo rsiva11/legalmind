@@ -118,10 +118,21 @@ class MongoUserStore:
 
         result = await _col().update_one(
             {"_id": user_id},
-            {"$set": fields},
+            {"$set": fields, "$inc": {"session_version": 1}},
         )
 
         if result.matched_count == 0:
             return None
 
         return await self.get_by_id(user_id)
+
+    async def reset_password(self, user_id: str, password_hash: str) -> bool:
+        result = await _col().update_one(
+            {"_id": user_id},
+            {"$set": {"password_hash": password_hash}, "$inc": {"session_version": 1}},
+        )
+        return result.matched_count == 1
+
+    async def delete_user(self, user_id: str) -> bool:
+        result = await _col().delete_one({"_id": user_id})
+        return result.deleted_count == 1

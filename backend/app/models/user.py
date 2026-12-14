@@ -21,3 +21,4 @@ class UserRecord(BaseModel):
     password_hash: str
     is_active: bool = True
     created_at: datetime
+    session_version: int = Field(default=0, ge=0)
