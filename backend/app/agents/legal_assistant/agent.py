@@ -38,6 +38,11 @@ RETRIEVAL_UNAVAILABLE_DISCLAIMER = (
     "It is not legal advice. Verify applicable law using current official sources and consult a qualified lawyer."
 )
 
+OUT_OF_SCOPE_ANSWER = (
+    "I can help with legal questions about contracts, rights, obligations, "
+    "consent, harassment, assault or abuse. Please clarify your legal question."
+)
+
 MAX_OUTPUT_TOKENS = 800
 _LABEL = re.compile(r"\[(K\d+)\]")
 
@@ -56,7 +61,7 @@ def check_legal_answer(draft: LegalAnswerDraft, research: ResearchResult) -> Leg
         return LegalAnswer(status=status, answer=text, source="none", rejected_reason=reason, **common)
 
     if not draft.in_scope:
-        return LegalAnswer(status="out_of_scope", in_scope=False, answer=draft.answer, source="none", **common)
+        return LegalAnswer(status="out_of_scope", in_scope=False, answer=OUT_OF_SCOPE_ANSWER, source="none", **common)
     if not draft.answered_from_knowledge:
         return fixed("not_found", NOT_FOUND_ANSWER)
 
@@ -208,7 +213,7 @@ class LegalAssistantAgent(BaseAgent[LegalQuestionInput, LegalAnswer]):
             return LegalAnswer(
                 status="out_of_scope",
                 in_scope=False,
-                answer=draft.answer,
+                answer=OUT_OF_SCOPE_ANSWER,
                 source="none",
                 disclaimer=DISCLAIMER,
             )
