@@ -156,6 +156,10 @@ def parse_arguments() -> argparse.Namespace:
         default="benchmark_analysis.json",
     )
 
+    parser.add_argument(
+        "--gate", choices=("full", "technical"), default="full",
+        help="Exit status gate; technical does not certify verification or release",
+    )
     return parser.parse_args()
 
 
@@ -453,13 +457,38 @@ def evaluate_acceptance(
         ),
     }
 
-    # Unknown verification results must never
-    # be considered successful acceptance checks.
+    # LegalMind benchmark gate v2
+    # A failed fast job must not count as meeting the latency target.
+    checks["latency_target_met"] = (
+        checks["workflow_completed"] and checks["latency_target_met"]
+    )
+    checks["release_status_valid"] = release_status in {
+        "released", "pending_review", "rejected"
+    }
+    technical_names = (
+        "workflow_completed", "latency_target_met", "queue_target_met",
+        "reported_tokens_within_budget", "agent_execution_successful",
+        "release_status_valid", "restricted_result_not_exposed",
+    )
+    verification_checks = (
+        checks["semantic_verification_passed"],
+        checks["semantic_coverage_complete"],
+    )
+    if any(value is False for value in verification_checks):
+        verification_status = "failed"
+    elif all(value is True for value in verification_checks):
+        verification_status = "passed"
+    else:
+        verification_status = "unknown"
+    technical_passed = all(checks[name] is True for name in technical_names)
     return {
         "checks": checks,
-        "automated_checks_passed": all(
-            value is True
-            for value in checks.values()
+        "technical_checks_passed": technical_passed,
+        "verification_status": verification_status,
+        "automated_checks_passed": (
+            technical_passed
+            and verification_status == "passed"
+            and release_status == "released"
         ),
         "manual_legal_validation_required": True,
     }
@@ -698,6 +727,25 @@ def aggregate_results(
         ),
         "pending_human_review": pending_review,
         "automated_acceptance_passed": accepted,
+        "technical_acceptance_passed": sum(
+            item.get("acceptance", {}).get("technical_checks_passed") is True
+            for item in results
+        ),
+        "verification_status_counts": {
+            status: sum(
+                item.get("acceptance", {}).get("verification_status", "unknown") == status
+                for item in results
+            )
+            for status in ("passed", "failed", "unknown")
+        },
+        "total_reported_tokens_all_runs": sum(
+            item["total_tokens"] for item in results
+            if type(item.get("total_tokens")) is int and item["total_tokens"] >= 0
+        ),
+        "token_samples_all_runs": sum(
+            type(item.get("total_tokens")) is int and item["total_tokens"] >= 0
+            for item in results
+        ),
         "completion_rate_percent": (
             round(
                 len(completed) / len(results) * 100,
@@ -871,6 +919,7 @@ async def main() -> int:
                         "jurisdiction": args.jurisdiction,
                         "contract_type": args.contract_type,
                         "target_seconds": args.target_seconds,
+                        "acceptance_gate": args.gate,
                         "token_budget": args.token_budget,
                         "poll_interval_seconds": (
                             args.poll_interval
@@ -942,14 +991,14 @@ async def main() -> int:
         f"Benchmark report saved: {args.output}"
     )
 
-    return (
-        0
-        if (
-            aggregate["automated_acceptance_passed"]
-            == total_runs
-        )
-        else 1
+    gate_key = (
+        "technical_acceptance_passed" if args.gate == "technical"
+        else "automated_acceptance_passed"
     )
+    print(f"Selected acceptance gate: {args.gate}")
+    if args.gate == "technical":
+        print("Technical acceptance does not certify legal accuracy or release readiness.")
+    return 0 if aggregate[gate_key] == total_runs else 1
 
 
 if __name__ == "__main__":

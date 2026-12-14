@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     context_max_chars: int = 6000
 
     groq_model: str = "openai/gpt-oss-120b"
+    groq_native_contract_schema: bool = False
     groq_timeout_seconds: float = 30.0
     groq_max_retries: int = 2
 

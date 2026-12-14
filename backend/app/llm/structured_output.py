@@ -17,7 +17,9 @@ from app.config import get_settings
 from app.llm.groq_client import (
     chat,
     get_limiter,
+    response_format_token_reservation,
 )
+from app.llm.native_contract_schema import contract_response_format
 from app.llm.token_manager import (
     estimate_tokens,
     get_tracker,
@@ -695,6 +697,7 @@ def _estimate_prompt_tokens(
 
 def _available_output_capacity(
     messages: list[dict[str, str]],
+    response_format: dict | None = None,
 ) -> int | None:
     """Resolve estimated output capacity from active constraints.
 
@@ -705,7 +708,7 @@ def _available_output_capacity(
 
     estimated_prompt = _estimate_prompt_tokens(
         messages
-    )
+    ) + response_format_token_reservation(response_format)
 
     capacities: list[int] = []
 
@@ -786,7 +789,9 @@ def _increase_output_limit(
     )
 
     capacity = (
-        _available_output_capacity(messages)
+        _available_output_capacity(messages, chat_kwargs["response_format"])
+        if chat_kwargs.get("response_format") is not None and messages is not None
+        else _available_output_capacity(messages)
         if messages is not None
         else None
     )
@@ -928,6 +933,15 @@ async def chat_structured(
     request_kwargs = dict(
         chat_kwargs
     )
+
+    settings = get_settings()
+    if getattr(settings, "groq_native_contract_schema", False):
+        native_format = contract_response_format(
+            schema, enabled=True,
+            model=request_kwargs.get("model") or settings.groq_model,
+        )
+        if native_format is not None:
+            request_kwargs["response_format"] = native_format
 
     total_prompt_tokens = 0
 
@@ -1071,8 +1085,10 @@ async def chat_structured(
                 correction=correction,
             )
 
-            capacity = _available_output_capacity(
-                convo
+            capacity = (
+                _available_output_capacity(convo, request_kwargs["response_format"])
+                if request_kwargs.get("response_format") is not None
+                else _available_output_capacity(convo)
             )
 
             output_limit = _resolve_output_limit(

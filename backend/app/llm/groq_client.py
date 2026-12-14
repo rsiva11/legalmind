@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import random
@@ -417,12 +418,20 @@ def _validate_messages(
             )
 
 
+def response_format_token_reservation(response_format: dict | None) -> int:
+    """Conservatively estimate schema overhead; never assume cache hits."""
+    if response_format is None:
+        return 0
+    return estimate_tokens(json.dumps(response_format, separators=(",", ":"), ensure_ascii=False)) + 16
+
+
 async def chat(
     messages: list[dict[str, str]],
     *,
     model: str | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    response_format: dict | None = None,
 ) -> LLMResult:
     """Execute an LLM operation with bounded provider retries.
 
@@ -475,7 +484,7 @@ async def chat(
     )
 
     reserved = (
-        estimated_prompt + cap
+        estimated_prompt + cap + response_format_token_reservation(response_format)
     )
 
     total_waited_ms = 0
@@ -525,6 +534,7 @@ async def chat(
                     reserved=reserved,
                     attempt=attempt,
                     max_wait_seconds=admission_wait,
+                    **({"response_format": response_format} if response_format is not None else {}),
                 )
 
             return result.model_copy(
@@ -619,6 +629,7 @@ async def _execute_chat(
     reserved: int,
     attempt: int = 1,
     max_wait_seconds: float | None = None,
+    response_format: dict | None = None,
 ) -> LLMResult:
     """Execute one observable and accounted provider attempt."""
 
@@ -629,6 +640,8 @@ async def _execute_chat(
     limiter = get_limiter()
 
     extra: dict = {}
+    if response_format is not None:
+        extra["response_format"] = response_format
 
     if settings.llm_reasoning_effort:
 
