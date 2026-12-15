@@ -96,6 +96,20 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 Jaeger currently uses memory storage. Its traces are lost on restart; MongoDB records and upload files are separate. See [deployment guide](deployment/DEMO.md) for operations and shutdown.
 
+## Single-command startup
+
+After configuring your private backend/.env and stopping other backends
+using the same database, start the existing Compose project:
+
+```powershell
+python manage.py up
+```
+
+Use `python manage.py status`, `python manage.py verify` and
+`python manage.py stop` for routine operations. GNU Make is optional
+(`make up`, `make stop`). See [the startup guide](deployment/STARTUP.md)
+for Windows/Linux/macOS, the local MongoDB mode and monitoring commands.
+
 ## Standard Docker deployment files
 
 The full Compose stack now builds from `deployment/Dockerfile.backend`

@@ -66,6 +66,10 @@ docker compose --env-file .env.mongodb-local -p legalmind-local -f compose.demo.
 docker compose --env-file .env.mongodb-local -p legalmind-local -f compose.demo.yml -f compose.mongodb.local.yml exec backend python -m app.bootstrap_admin
 ```
 
+After the private local configuration is created, the same isolated stack
+can be managed using `python manage.py up --mode local` and
+`python manage.py stop --mode local`. See [STARTUP.md](STARTUP.md).
+
 Provision an administrator only for a fresh database. Use the browser at
 http://127.0.0.1:8080 and create synthetic test users. Do not reuse production
 passwords. The local database, configuration and search data persist in

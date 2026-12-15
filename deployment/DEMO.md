@@ -14,6 +14,14 @@ Invoke-RestMethod http://127.0.0.1:16688/api/services
 
 Open http://127.0.0.1:8080 for the UI and http://127.0.0.1:16688 for Jaeger. FastAPI and Prometheus are not published to the host. The expected basic health status is `ok` with database `up`; Jaeger should list LegalMind after spans are exported.
 
+## Single-command startup
+
+Once the private environment and database are configured, run
+`python manage.py up` from the root. Use `python manage.py stop` to
+stop the selected project without removing containers or volumes.
+See [the cross-platform startup guide](STARTUP.md) for checks, status,
+logs and isolated deployment modes.
+
 ## Standardized container images
 
 The full stack uses `deployment/Dockerfile.backend`,

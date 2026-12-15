@@ -37,6 +37,10 @@ embedding model downloads.
 
 ## Apply and verify
 
+The optional cross-platform launcher (`python manage.py up`) performs
+the same startup with configuration and conflict checks. See
+[STARTUP.md](STARTUP.md).
+
 Finish running jobs before rebuilding. From the project root:
 
 ```powershell
