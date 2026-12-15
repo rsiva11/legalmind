@@ -17,3 +17,19 @@ The demo uses `APP_ENV=testing`, disables development API keys and endpoints, an
 Production requires approved rule metadata and validation of the recorded approver. The example rules are for testing only. Do not weaken release, verification or ownership checks to make a demonstration appear complete.
 
 Outstanding hardening: TLS, trusted proxy policy, secure secret lifecycle, login throttling, bcrypt 72-byte password truncation migration, token/session storage review (the current browser stores bearer tokens in localStorage), independent authorization/security testing, Linux image/dependency scanning, data retention, external model privacy review and backup/restore testing. Jaeger v1 is end-of-life and must be replaced for a supported commercial release. No claim of regulatory certification is made.
+
+## Development diagnostics
+
+Normal business APIs always require a JWT validated against the current database
+account and session version, including when running in development. Synthetic
+`X-API-Key` authentication is limited to explicitly enabled development
+diagnostic endpoints and cannot authenticate document, account, report or
+analysis business APIs.
+
+Keep `ENABLE_DEV_ENDPOINTS=false` and both development key values empty for
+ordinary use. Diagnostics require the exact environment `APP_ENV=development`
+and explicit opt-in. Use an isolated synthetic database; never enable diagnostics
+against customer data. Diagnostic endpoints require an administrator JWT or a
+valid diagnostic administrator key. Keys are optional; JWT-only diagnostics are
+supported. Outside development, startup rejects enabled diagnostics or populated
+development keys. Docker demo overrides remain disabled.

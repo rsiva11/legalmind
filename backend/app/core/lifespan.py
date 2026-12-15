@@ -117,24 +117,12 @@ def _log_environment_configuration() -> None:
 
     settings = get_settings()
 
-    if settings.app_env == "development":
-        if not configured_keys():
-            logger.info(
-                "Development API keys are unavailable. "
-                "JWT authentication remains supported.",
-            )
-
-        if settings.enable_dev_endpoints:
-            logger.warning(
-                "Development endpoints are enabled "
-                "(synthetic data only)",
-            )
-
-    elif settings.enable_dev_endpoints:
+    if settings.development_access_enabled:
         logger.warning(
-            "Development endpoints remain disabled "
-            "outside development",
+            "Development diagnostics enabled; use an isolated synthetic database"
         )
+        if not configured_keys():
+            logger.info("Development diagnostics require an administrator JWT")
 
     logger.info(
         "Analysis performance configuration: "
@@ -163,6 +151,7 @@ async def lifespan(app: FastAPI):
     app.state.ready = False
 
     # Validate before opening network connections or starting services.
+    settings.validate_development_access()
     settings.validate_runtime_credentials()
 
     try:

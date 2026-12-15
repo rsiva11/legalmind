@@ -12,7 +12,7 @@ BACKEND = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND))
 
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
-PUBLIC_API = {("post", "/api/v1/auth/login"), ("post", "/api/v1/auth/register")}
+PUBLIC_API = {("post", "/api/v1/auth/login")}
 REQUIRED_API = PUBLIC_API | {("get", "/api/v1/auth/me"), ("post", "/api/v1/analysis/jobs"),
                              ("get", "/api/v1/analysis/jobs/{job_id}")}
 
@@ -64,12 +64,17 @@ def main():
     print(f"JWT lifetime (minutes): {settings.jwt_expire_minutes}")
     if len(settings.jwt_secret_key.strip()) < 32:
         failures.append("JWT secret is too short")
-    development = environment in {"development", "testing", "test"}
-    if not development:
+    try:
+        settings.validate_development_access()
+    except RuntimeError as exc:
+        failures.append(str(exc))
+    if not settings.development_access_enabled:
         if configured_keys():
-            failures.append("Development keys are active outside development/testing")
+            failures.append("Development keys are active while diagnostics are disabled")
         if any(path.startswith("/api/v1/dev/") for _, path in operations):
-            failures.append("Development routes are exposed outside development/testing")
+            failures.append("Development routes are exposed while diagnostics are disabled")
+    if ("post", "/api/v1/auth/register") in operations:
+        failures.append("Public registration must remain disabled")
     print("== Installed dependency versions ==")
     for name in ("fastapi", "starlette", "filelock", "PyJWT", "bcrypt"):
         try:

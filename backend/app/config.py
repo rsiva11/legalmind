@@ -130,6 +130,26 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    @property
+    def development_access_enabled(self) -> bool:
+        """Only an explicitly enabled development environment permits diagnostics."""
+        return self.app_env == "development" and self.enable_dev_endpoints
+
+    def validate_development_access(self) -> None:
+        """Reject insecure configuration at startup without disclosing keys."""
+        keys = [key.strip() for key in (
+            self.dev_user_api_key, self.dev_reviewer_api_key,
+        ) if key.strip()]
+        if self.app_env != "development" and (self.enable_dev_endpoints or keys):
+            raise RuntimeError(
+                "Development endpoints and API keys must be disabled outside development"
+            )
+        if self.development_access_enabled:
+            if any(len(key) < 16 for key in keys):
+                raise RuntimeError("Development API keys must contain at least 16 characters")
+            if len(set(keys)) != len(keys):
+                raise RuntimeError("Development API keys must be distinct")
+
     def validate_runtime_credentials(self) -> None:
         """Reject incomplete runtime configuration without revealing values.
 

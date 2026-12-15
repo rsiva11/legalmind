@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.core.security import (
     Actor, configured_keys, create_access_token, decode_access_token,
-    hash_password, verify_password, require_role,
+    hash_password, verify_password, require_role, require_development_admin,
 )
 from app.guardrails.input_guardrail import check_request
 from app.guardrails.retrieval_guardrail import filter_retrieved
@@ -119,3 +119,75 @@ def test_retrieval_guardrail_excludes_other_documents_and_injection():
     ], 'd1')
     assert [c.chunk_index for c in kept] == [1]
     assert {f.code for f in findings if f.action == 'block'} == {'wrong_document', 'suspicious_content'}
+
+
+@pytest.mark.parametrize("environment,enabled", [
+    ("development", False), ("testing", True), ("test", True),
+    ("production", True), ("staging", True),
+])
+def test_diagnostics_fail_closed(settings, monkeypatch, environment, enabled):
+    monkeypatch.setattr(settings, "app_env", environment)
+    monkeypatch.setattr(settings, "enable_dev_endpoints", enabled)
+    assert configured_keys() == {}
+    app = FastAPI()
+    app.include_router(build_api_router(dev_endpoints=True))
+
+    @app.get("/diagnostic")
+    async def diagnostic(actor=Depends(require_development_admin)):
+        return {"id": actor.actor_id}
+
+    with TestClient(app) as client:
+        assert client.get("/diagnostic", headers={"X-API-Key": settings.dev_reviewer_api_key}).status_code == 404
+        assert client.post("/api/v1/dev/flagged-job").status_code == 404
+
+
+def test_synthetic_keys_are_scoped_to_diagnostics(settings, monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setattr(settings, "enable_dev_endpoints", True)
+    assert configured_keys()["admin"] == settings.dev_reviewer_api_key
+    app = FastAPI()
+
+    @app.get("/business")
+    async def business(actor=Depends(require_role("admin"))):
+        return {"id": actor.actor_id}
+
+    @app.get("/diagnostic")
+    async def diagnostic(actor=Depends(require_development_admin)):
+        return {"id": actor.actor_id}
+
+    with TestClient(app) as client:
+        admin = {"X-API-Key": settings.dev_reviewer_api_key}
+        user = {"X-API-Key": settings.dev_user_api_key}
+        assert client.get("/business", headers=admin).status_code == 401
+        assert client.get("/business", headers=user).status_code == 401
+        assert client.get("/diagnostic", headers=admin).json() == {"id": "dev-reviewer"}
+        assert client.get("/diagnostic", headers=user).status_code == 403
+        assert client.get("/diagnostic", headers={**admin, "Authorization": "Bearer invalid"}).status_code == 401
+
+
+@pytest.mark.parametrize("environment", ["production", "testing", "test", "staging"])
+def test_startup_rejects_unsafe_development_configuration(settings, monkeypatch, environment):
+    monkeypatch.setattr(settings, "app_env", environment)
+    with pytest.raises(RuntimeError, match="disabled outside development"):
+        settings.validate_development_access()
+    monkeypatch.setattr(settings, "enable_dev_endpoints", False)
+    with pytest.raises(RuntimeError, match="disabled outside development"):
+        settings.validate_development_access()
+    monkeypatch.setattr(settings, "dev_user_api_key", "")
+    monkeypatch.setattr(settings, "dev_reviewer_api_key", "")
+    settings.validate_development_access()
+
+
+def test_invalid_development_keys_are_rejected(settings, monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setattr(settings, "dev_user_api_key", "short")
+    assert configured_keys() == {}
+    with pytest.raises(RuntimeError, match="at least 16"):
+        settings.validate_development_access()
+    monkeypatch.setattr(settings, "dev_user_api_key", settings.dev_reviewer_api_key)
+    assert configured_keys() == {}
+    with pytest.raises(RuntimeError, match="distinct"):
+        settings.validate_development_access()
+    monkeypatch.setattr(settings, "dev_user_api_key", "")
+    monkeypatch.setattr(settings, "dev_reviewer_api_key", "")
+    settings.validate_development_access()

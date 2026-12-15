@@ -174,10 +174,7 @@ class DevelopmentService:
 
         settings = get_settings()
 
-        if (
-            settings.app_env != "development"
-            or not settings.enable_dev_endpoints
-        ):
+        if not settings.development_access_enabled:
             raise DevelopmentError(
                 404,
                 "Not found",

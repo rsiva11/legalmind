@@ -11,8 +11,7 @@ from fastapi import (
 from app.controllers.dev_controller import (
     DevelopmentController,
 )
-from app.core.roles import ADMIN
-from app.core.security import Actor, require_role
+from app.core.security import Actor, require_development_admin
 from app.dependencies import (
     get_job_store,
     get_orchestrator,
@@ -52,7 +51,7 @@ def get_development_controller() -> DevelopmentController:
 async def seed_flagged_job(
     response: Response,
     workflow: SyntheticWorkflow = "full_analysis",
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(require_development_admin),
     job_store: DevelopmentJobStore = Depends(
         get_job_store,
     ),
@@ -84,7 +83,7 @@ async def full_job(
         ...,
         pattern=r"^[a-f0-9]{32}$",
     ),
-    actor: Actor = Depends(require_role(ADMIN)),
+    actor: Actor = Depends(require_development_admin),
     orchestrator: Orchestrator = Depends(
         get_orchestrator,
     ),

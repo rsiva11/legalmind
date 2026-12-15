@@ -203,10 +203,7 @@ def create_app() -> FastAPI:
 
     application.include_router(
         build_api_router(
-            dev_endpoints=(
-                settings.app_env == "development"
-                and settings.enable_dev_endpoints
-            ),
+            dev_endpoints=settings.development_access_enabled,
         ),
     )
 

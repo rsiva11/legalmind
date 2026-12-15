@@ -22,12 +22,6 @@ logger = logging.getLogger(__name__)
 MIN_KEY_LENGTH = 16
 MIN_JWT_SECRET_LENGTH = 32
 
-DEVELOPMENT_ENVIRONMENTS = frozenset({
-    "development",
-    "testing",
-    "test",
-})
-
 bearer_scheme = HTTPBearer(
     auto_error=False,
     description="JWT Bearer token from /api/v1/auth/login",
@@ -164,7 +158,7 @@ def configured_keys() -> dict[str, str]:
 
     settings = get_settings()
 
-    if settings.app_env.lower() not in DEVELOPMENT_ENVIRONMENTS:
+    if not settings.development_access_enabled:
         return {}
 
     keys = {
@@ -172,11 +166,10 @@ def configured_keys() -> dict[str, str]:
         USER: settings.dev_user_api_key.strip(),
     }
 
-    keys = {
-        role: key
-        for role, key in keys.items()
-        if len(key) >= MIN_KEY_LENGTH
-    }
+    keys = {role: key for role, key in keys.items() if key}
+    if any(len(key) < MIN_KEY_LENGTH for key in keys.values()):
+        logger.error("Development API keys must meet the minimum length")
+        return {}
 
     if len(set(keys.values())) != len(keys):
         logger.error(
@@ -263,13 +256,13 @@ async def _validate_account(
     )
 
 
-async def get_actor(
+async def _authenticate(
     request: Request,
-    creds: HTTPAuthorizationCredentials | None = Security(
-        bearer_scheme
-    ),
+    creds: HTTPAuthorizationCredentials | None,
+    *,
+    allow_development_key: bool = False,
 ) -> Actor:
-    """Authenticate a JWT or a development-only API key."""
+    """Authenticate a JWT; synthetic keys require explicit diagnostic scope."""
 
     if creds is not None:
         if creds.scheme.lower() != "bearer":
@@ -295,7 +288,7 @@ async def get_actor(
 
     key = request.headers.get("X-API-Key")
 
-    if key:
+    if key and allow_development_key:
         for role, configured_key in configured_keys().items():
             if secrets.compare_digest(
                 key.encode("utf-8"),
@@ -319,6 +312,27 @@ async def get_actor(
     )
 
     raise _unauthorized()
+
+
+async def get_actor(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+) -> Actor:
+    """Business APIs always require a database-validated JWT."""
+    return await _authenticate(request, creds)
+
+
+async def require_development_admin(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+) -> Actor:
+    """Diagnostic-only authentication; never reuse on business routes."""
+    if not get_settings().development_access_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+    actor = await _authenticate(request, creds, allow_development_key=True)
+    if actor.role != ADMIN:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    return actor
 
 
 def require_role(*roles: Role):

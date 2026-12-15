@@ -127,7 +127,7 @@ def build_api_router(
 
     if (
         dev_endpoints
-        and settings.app_env == "development"
+        and settings.development_access_enabled
     ):
         from app.api.v1 import dev
 
@@ -147,10 +147,7 @@ def _dev_enabled() -> bool:
 
     settings = get_settings()
 
-    return (
-        settings.app_env == "development"
-        and settings.enable_dev_endpoints
-    )
+    return settings.development_access_enabled
 
 
 # Preserve compatibility with existing application imports.
