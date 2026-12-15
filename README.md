@@ -218,7 +218,10 @@ python ../scripts/release_smoke.py --base-url http://127.0.0.1:8080 --gateway --
 The approval option is intended only for synthetic smoke-test reviews in the dedicated test database. It does not establish legal accuracy.
 
 The [Phase 9 validation record](docs/release/phase-9-validation.md) records
-verified December 15 GitHub Actions results and the outstanding live checks.
+232 passing backend tests, 26 passing frontend tests, successful Docker CI
+including authenticated scraping, and operator-reported local infrastructure
+acceptance as of December 15. See the [technical lead resubmission report](docs/release/phase-9-resubmission.md)
+for the original review dispositions and remaining release gates.
 The earlier local results below are historical, not evidence for the
 current release candidate.
 
@@ -257,7 +260,8 @@ docs/                   System and operational documentation
 - [Database design](docs/database/database-design.md)
 - [Collection dictionary](docs/database/collections.md)
 - [Architecture decision records](docs/decisions/README.md)
-- [Release notes](docs/release/v0.1.0-demo.md)
+- [Release notes (historical demo)](docs/release/v0.1.0-demo.md)
+- [Phase 9 technical lead resubmission](docs/release/phase-9-resubmission.md)
 
 ## Limitations and production release gates
 

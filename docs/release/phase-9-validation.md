@@ -1,8 +1,9 @@
 # Phase 9 validation record
 
 Recorded 2026-12-15. Baseline reviewed: main commit
-286efdb7e672652f92ba7a5f59840dc26d78ba19. Status: automated baseline
-verified; current-revision CI and live staging acceptance pending.
+983cb0c831b2ec7e645a3ff33754922c7e20500f. Status: latest applicable CI
+passed; operator-reported infrastructure probes passed; full live workflow
+acceptance and production gates pending.
 
 ## Observed GitHub Actions results
 
@@ -13,12 +14,12 @@ a certification of subsequent changes.
 
 | Workflow | Revision | Observed result |
 | --- | --- | --- |
-| [Backend](https://github.com/rsiva11/legalmind/actions/runs/49510121615) | 286efdb | 209 passed in 12.01s; pip check passed |
+| [Backend](https://github.com/rsiva11/legalmind/actions/runs/49513093639) | 983cb0c | 232 passed in 12.50s; pip check passed |
 | [Frontend](https://github.com/rsiva11/legalmind/actions/runs/49508808183) | 81bd846 | 26 passed, zero failed or skipped; Vite build passed |
-| [Docker](https://github.com/rsiva11/legalmind/actions/runs/49508001976) | 466193b | Compose configuration, image builds, dependency check and non-root proxy smoke passed |
+| [Docker](https://github.com/rsiva11/legalmind/actions/runs/49513093625) | 983cb0c | Compose, image builds, dependency check, non-root proxy and authenticated Prometheus scrape passed |
 | [Kubernetes](https://github.com/rsiva11/legalmind/actions/runs/49508001984) | 466193b | Kustomize render and five static checks passed |
-| [Startup](https://github.com/rsiva11/legalmind/actions/runs/49508002086) | 466193b | Linux, Windows and macOS jobs passed |
-| [Secret check](https://github.com/rsiva11/legalmind/actions/runs/49510121574) | 286efdb | Tracked secret scan passed |
+| [Startup](https://github.com/rsiva11/legalmind/actions/runs/49513093528) | 983cb0c | 15 passed per Linux, Windows and macOS job |
+| [Secret check](https://github.com/rsiva11/legalmind/actions/runs/49513093591) | 983cb0c | Tracked secret scan passed |
 
 Backend count includes offline monitoring, ownership, workflow, startup
 and Kubernetes regression tests. Do not sum overlapping suites as distinct
@@ -38,7 +39,8 @@ creating documents or jobs (login may generate audit/telemetry records).
 New offline regression tests exercise the smoke helper behaviors.
 The Docker CI also contains a real authenticated Prometheus scrape test
 against the actual FastAPI metrics route without external dependencies.
-Results for those changes must be checked on the commit that contains them.
+The latest applicable CI results above cover these changes, including the
+subsequent monitoring probe and explicit empty-secret-placeholder recovery.
 
 ## Live staging acceptance
 
@@ -80,12 +82,21 @@ A repeated smoke run creates new synthetic records; it does not resume
 the previous run. Use --cleanup only for a successful run's created document
 and sessions; associated jobs and audit records are retained.
 
+## Operator-reported infrastructure results
+
+On 15 December, the operator supplied a successful Docker startup, vector
+index readiness and fresh Jaeger export/retrieval output. Prometheus first
+failed because the backend scraper secret was missing or unreadable. After
+the explicit empty-placeholder recovery update, the operator confirmed the
+metrics verification passed. This is operator-reported infrastructure
+acceptance, not independent confirmation of all live application flows.
+
 ## Release gates still requiring evidence
 
 | Gate | Status at baseline review | Required evidence |
 | --- | --- | --- |
-| Latest revision automated tests and image build | Pending | Exact candidate commit's completed CI |
-| Live MongoDB/index/retrieval and authenticated monitoring | Pending | Successful operator probes and smoke |
+| Application revision automated tests and image build | Passed | Latest applicable CI above; recheck after application changes |
+| Live MongoDB/index metadata and authenticated monitoring | Operator-reported pass | Real semantic retrieval still requires full smoke |
 | Real Groq contract analysis, Q&A, assistant, review, export | Pending | Successful synthetic full smoke, with verified output |
 | Browser layout, navigation, role UI and real file downloads | Pending | Manual browser acceptance or browser E2E suite |
 | Performance and reliability | Pending | Repeat benchmark on approved synthetic fixture set; record completion, latency, token usage, verification and coverage |
@@ -100,5 +111,6 @@ risk coverage must remain explicit rather than be altered to satisfy a test.
 A passing smoke test does not prove legal correctness or load capacity.
 
 No live staging credentials or Docker engine were available to the reviewing
-session. The new commands and CI checks are provided for validation; a live
-release PASS is not claimed.
+session. A full live application release PASS is not claimed. See the
+[technical lead resubmission](phase-9-resubmission.md) for finding dispositions
+and outstanding owner decisions.
