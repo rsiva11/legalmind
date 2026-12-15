@@ -204,7 +204,7 @@ python ../scripts/audit_security.py
 python ../scripts/check_tracked_secrets.py
 cd ../frontend
 npm ci
-node --test tests/timeRange.test.js
+npm test
 npm audit --omit=dev
 npm run build
 ```
@@ -248,6 +248,10 @@ docs/                   System and operational documentation
 - [Data flow](docs/architecture/data-flow.md)
 - [Security architecture](docs/architecture/security-architecture.md)
 - [Deployment architecture](docs/architecture/deployment-architecture.md)
+- [Complete API reference](docs/api/api-specification.md)
+- [Database design](docs/database/database-design.md)
+- [Collection dictionary](docs/database/collections.md)
+- [Architecture decision records](docs/decisions/README.md)
 - [Release notes](docs/release/v0.1.0-demo.md)
 
 ## Limitations and production release gates

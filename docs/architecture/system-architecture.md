@@ -38,3 +38,25 @@ Models and schemas define persistence and request/response contracts. Controller
 Startup establishes database connectivity, validates roles, ensures indexes, initializes services and recovers orphaned tasks before serving traffic. Shutdown releases processing, orchestration, database and telemetry resources. The task manager is single-instance oriented; a distributed queue and leases would be needed for safe horizontal scaling.
 
 See [agent orchestration](agent-orchestration.md), [data flow](data-flow.md), [security](security-architecture.md) and [deployment](deployment-architecture.md).
+
+## Logical layer inventory
+
+| Layer | Code and responsibility |
+| --- | --- |
+| 1. Presentation | frontend/src/pages, components, context and routes |
+| 2. Browser API client | frontend/src/api; session and request handling |
+| 3. HTTP/API registration | main.py, api/router.py, api/v1 |
+| 4. Contracts and controllers | models, schemas, controllers |
+| 5. Application services | services, business_logic |
+| 6. Workflow orchestration | orchestration; routing, admission, progress |
+| 7. Specialized agents | agents; extraction, assessment, research, Q&A, summary, verification |
+| 8. Model integration | llm; Groq calls, structured output, token budgets |
+| 9. Retrieval and ingestion | knowledge, ingestion; chunks, vectors, evidence |
+| 10. Governance and release | rule_governance, guardrails, human_review |
+| 11. Persistence | database/repositories, database, upload filesystem |
+| 12. Operations | observability, deployment, scripts, CI |
+
+These are logical responsibilities, not 12 independently deployable
+services or an assertion of 12 physical tiers. Security and observability
+are cross-cutting. The existing architecture diagram above is the maintained
+text-based reference.
