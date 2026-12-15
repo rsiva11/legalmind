@@ -47,7 +47,9 @@ def build_api_router(
     )
 
     # ---------------------------------------------------------
-    # Document management.
+    # Document management (canonical contract resource lifecycle).
+    # Analysis jobs, assessments and reports have their own routers below.
+    # No separate /contracts alias: preserve one authorization path.
     # ---------------------------------------------------------
 
     router.include_router(

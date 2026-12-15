@@ -43,7 +43,7 @@ export function submitFullAnalysis(
 
   if (
     typeof contractType !== "string" ||
-    !/^[a-z][a-z0-9_]{0,63}$/.test(contractType)
+    !/^[a-z][a-z0-9_]{1,63}$/.test(contractType)
   ) {
     throw new Error(
       "Select a valid contract type."

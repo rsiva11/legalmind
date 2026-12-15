@@ -86,7 +86,7 @@ export function listDocuments(limit = 50) {
   if (
     !Number.isInteger(limit) ||
     limit < 1 ||
-    limit > 100
+    limit > 200
   ) {
     throw new Error(
       "Invalid document list limit."

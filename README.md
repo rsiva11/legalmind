@@ -113,6 +113,14 @@ and JWT configuration separate from existing installations.
 Follow [MongoDB infrastructure and local deployment](deployment/MONGODB.md).
 The local image is for development/testing only, not commercial production.
 
+## Contract API boundaries
+
+Contract uploads and lifecycle operations use `/api/v1/documents`.
+Analysis jobs use `/api/v1/analysis/jobs`; released assessments and exports
+use their existing compliance, risks and reports routes. There is no duplicate
+`/api/v1/contracts` router. See the [contract API specification](docs/api/api-specification.md)
+for request fields, ownership and release controls.
+
 ## Demonstration workflow
 
 Sign in as a regular user, upload a synthetic PDF/DOCX/TXT contract, wait until it is ready, select India (`IN`) and Service Agreement (`service_agreement`) and start analysis. Observe the agent progress. If review is required, sign in as the authorized administrator and inspect the evidence and limitations before deciding. Return to the authorized user and view or export the released report. Demonstrate document Q&A, the legal assistant, tracing, analytics and audit history. An incomplete risk assessment is an honest limitation, not a reason to fabricate missing contractual facts.
