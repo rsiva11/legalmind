@@ -139,10 +139,13 @@ foreach ($role in @("USER", "OTHER", "ADMIN")) {
     [Environment]::SetEnvironmentVariable("LM_SMOKE_${role}_PASSWORD", $credential.GetNetworkCredential().Password)
 }
 Remove-Variable credential, password, email -ErrorAction SilentlyContinue
-python ../scripts/release_smoke.py --base-url http://127.0.0.1:8080 --confirm-staging --approve-synthetic-review --timeout 600
+# Non-document-writing account and authorization preflight:
+python ../scripts/release_smoke.py --base-url http://127.0.0.1:8080 --gateway --confirm-staging --preflight-only
+# Run only with synthetic data and after approving the test scope:
+python ../scripts/release_smoke.py --base-url http://127.0.0.1:8080 --gateway --confirm-staging --approve-synthetic-review --timeout 600
 ```
 
-Approval is restricted to the smoke test's synthetic job. Use `--cleanup` only if you want the script to delete its created sessions and document after a successful run; it is not a full database cleanup. Remove credential environment variables or close the terminal afterward.
+Approval is restricted to the smoke test's synthetic jobs. Without the approval flag, a pending review stops the script and prints its job ID; a new run creates new records rather than resuming the original job. See [release validation](../docs/release/phase-9-validation.md) for deployment checks and evidence. Use `--cleanup` only if you want the script to delete its created sessions and document after a successful run; it is not a full database cleanup. Remove credential environment variables or close the terminal afterward.
 
 ## Troubleshooting
 

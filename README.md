@@ -212,10 +212,15 @@ npm run build
 For live testing, keep the demo running and execute from the backend directory with `httpx` available. Set the three test-account email/password pairs in the current shell without printing them. See [deployment guide](deployment/DEMO.md) for the PowerShell setup.
 
 ```powershell
-python ../scripts/release_smoke.py --base-url http://127.0.0.1:8080 --confirm-staging --approve-synthetic-review --timeout 600
+python ../scripts/release_smoke.py --base-url http://127.0.0.1:8080 --gateway --confirm-staging --approve-synthetic-review --timeout 600
 ```
 
 The approval option is intended only for synthetic smoke-test reviews in the dedicated test database. It does not establish legal accuracy.
+
+The [Phase 9 validation record](docs/release/phase-9-validation.md) records
+verified December 15 GitHub Actions results and the outstanding live checks.
+The earlier local results below are historical, not evidence for the
+current release candidate.
 
 | Observed validation on 14 December 2026 | Result |
 | --- | --- |

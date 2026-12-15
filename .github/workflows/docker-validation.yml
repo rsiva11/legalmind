@@ -57,3 +57,31 @@ jobs:
           for path in /metrics /health/details /docs /redoc /openapi.json /api/v1/dev /api/v1/dev/test; do
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:18080$path")" = 404
           done
+
+      - name: Verify real scraper authorization and Prometheus target
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create legalmind-metrics-ci
+          trap 'docker rm -f legalmind-metrics-backend legalmind-metrics-prometheus >/dev/null 2>&1 || true; docker network rm legalmind-metrics-ci >/dev/null 2>&1 || true' EXIT
+          # init-monitoring already generated a random credential. Mount it into both non-root services.
+          docker run -d --name legalmind-metrics-backend --network legalmind-metrics-ci --network-alias backend \
+            -e APP_ENV=testing -e OTEL_PROMETHEUS_ENABLED=true -e METRICS_SCRAPE_TOKEN_FILE=/run/secrets/metrics_token \
+            --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:mode=1777 \
+            --mount "type=bind,source=$PWD/.legalmind-secrets/metrics-external,target=/run/secrets/metrics_token,readonly" \
+            --entrypoint python legalmind-backend -c 'from fastapi import FastAPI; from app.main import register_metrics_endpoint; from app.api.v1 import health; import uvicorn; app=FastAPI(); app.include_router(health.router); register_metrics_endpoint(app); uvicorn.run(app, host="0.0.0.0", port=8000)'
+          docker run -d --name legalmind-metrics-prometheus --network legalmind-metrics-ci --network-alias prometheus \
+            --mount "type=bind,source=$PWD/.legalmind-secrets/metrics-external,target=/run/secrets/metrics_token,readonly" \
+            --mount "type=bind,source=$PWD/deployment/monitoring/prometheus.demo.yml,target=/etc/prometheus/prometheus.yml,readonly" \
+            "${LM_PROMETHEUS_IMAGE:-prom/prometheus:latest}" --config.file=/etc/prometheus/prometheus.yml
+          # Wait for the real ASGI endpoint, without echoing the token.
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec legalmind-metrics-backend python -c 'from app.observability.check_metrics import fetch; assert fetch("http://127.0.0.1:8000/metrics")[0] == 401' >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          docker exec legalmind-metrics-backend python -m app.observability.check_metrics --skip-gateway
