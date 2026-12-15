@@ -14,6 +14,31 @@ Invoke-RestMethod http://127.0.0.1:16688/api/services
 
 Open http://127.0.0.1:8080 for the UI and http://127.0.0.1:16688 for Jaeger. FastAPI and Prometheus are not published to the host. The expected basic health status is `ok` with database `up`; Jaeger should list LegalMind after spans are exported.
 
+## Standardized container images
+
+The full stack uses `deployment/Dockerfile.backend`,
+`deployment/Dockerfile.frontend` and `deployment/nginx.conf`.
+The previous demonstration-specific Dockerfiles and proxy file have been
+consolidated into these canonical paths. The Compose filename, project name,
+host ports, upload mount and named volumes are unchanged.
+
+The backend remains UID/GID 10001; Nginx runs as UID/GID 101 on internal port
+8080. Both application containers use read-only root filesystems, dropped
+capabilities, no-new-privileges, bounded local log rotation and writable
+temporary storage. The backend retains explicit writable upload and model
+cache mounts. The frontend checks both its static UI and proxied backend
+health. Ensure the upload directory remains writable by UID 10001 on Linux.
+
+Image defaults preserve the existing Python, Node, Nginx, Jaeger and
+Prometheus selections. Operators can set LM_PYTHON_IMAGE, LM_NODE_IMAGE,
+LM_NGINX_IMAGE, LM_JAEGER_IMAGE and LM_PROMETHEUS_IMAGE in the private Compose
+environment to tested image references, preferably immutable digests.
+The defaults still include mutable tags. Jaeger v1 remains end-of-life;
+do not treat this stack as a hardened commercial release.
+
+See [Docker deployment standard](DOCKER.md) for build validation and
+release requirements.
+
 ## Optional local database
 
 The default stack uses external MongoDB. To test without an external database,

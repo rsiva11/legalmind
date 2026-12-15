@@ -96,6 +96,14 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 Jaeger currently uses memory storage. Its traces are lost on restart; MongoDB records and upload files are separate. See [deployment guide](deployment/DEMO.md) for operations and shutdown.
 
+## Standard Docker deployment files
+
+The full Compose stack now builds from `deployment/Dockerfile.backend`
+and `deployment/Dockerfile.frontend`, with one canonical Nginx configuration.
+The existing `compose.demo.yml` command and browser URLs remain unchanged.
+See [Docker deployment standard](deployment/DOCKER.md) for image security,
+validation and production release gates.
+
 ## LLM reliability
 
 Provider admission and execution are explicitly bounded. The default FIFO
@@ -180,7 +188,7 @@ These are reported local results, not certification or continuous security guara
 backend/app/            API, services, schemas, agents and orchestration
 frontend/src/           User interface and API clients
 data/                   Rule registry, example rules and knowledge configuration
-deployment/             Demo Dockerfiles, reverse proxy, monitoring configuration
+deployment/             Standard Dockerfiles, reverse proxy, monitoring configuration
 scripts/                Release smoke, security audit and benchmark utilities
 tests/backend/unit/     Backend regression suite
 frontend/tests/         Frontend tests

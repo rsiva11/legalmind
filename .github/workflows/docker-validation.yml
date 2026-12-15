@@ -1,0 +1,56 @@
+name: Docker deployment validation
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deployment/**"
+      - "compose*.yml"
+      - "docker-compose.yml"
+      - ".github/workflows/docker-validation.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "deployment/**"
+      - "compose*.yml"
+      - "docker-compose.yml"
+      - ".github/workflows/docker-validation.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose without real credentials
+        run: |
+          cp backend/.env.example backend/.env
+          docker compose -p legalmind -f compose.demo.yml config --quiet
+          LM_LOCAL_MONGODB_PASSWORD=synthetic-test-only LM_LOCAL_JWT_SECRET=synthetic-test-only docker compose -p legalmind-local -f compose.demo.yml -f compose.mongodb.local.yml config --quiet
+          docker compose -p legalmind-monitoring -f docker-compose.yml config --quiet
+      - name: Build canonical application images
+        run: docker compose -p legalmind -f compose.demo.yml build backend frontend
+      - name: Check backend dependency and user configuration
+        run: |
+          docker run --rm --entrypoint python legalmind-backend -m pip check
+          test "$(docker run --rm --entrypoint id legalmind-backend -u)" = 10001
+      - name: Smoke test non-root read-only proxy with synthetic backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create legalmind-ci
+          trap 'docker rm -f legalmind-ci-frontend legalmind-ci-backend >/dev/null 2>&1 || true; docker network rm legalmind-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name legalmind-ci-backend --network legalmind-ci --network-alias backend \
+            --entrypoint sh legalmind-backend -c 'mkdir -p /tmp/mock/api/v1; printf "{\"status\":\"ok\"}" > /tmp/mock/health; printf "contract-proxy-ok" > /tmp/mock/api/v1/contracts; exec python -m http.server 8000 --bind 0.0.0.0 --directory /tmp/mock'
+          docker run -d --name legalmind-ci-frontend --network legalmind-ci \
+            --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:mode=1777 -p 127.0.0.1:18080:8080 legalmind-frontend
+          docker exec legalmind-ci-frontend nginx -t
+          test "$(docker exec legalmind-ci-frontend id -u)" = 101
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:18080/health
+          curl --fail --silent --show-error http://127.0.0.1:18080/ >/dev/null
+          test "$(curl --fail --silent --show-error 'http://127.0.0.1:18080/api/v1/contracts?limit=20')" = contract-proxy-ok
+          for path in /metrics /health/details /docs /redoc /openapi.json /api/v1/dev /api/v1/dev/test; do
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:18080$path")" = 404
+          done

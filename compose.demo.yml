@@ -8,10 +8,23 @@ services:
   backend:
     build:
       context: .
-      dockerfile: deployment/Dockerfile.demo.backend
+      dockerfile: deployment/Dockerfile.backend
       args:
-        PYTHON_IMAGE: "python:3.14-slim"
+        PYTHON_IMAGE: "${LM_PYTHON_IMAGE:-python:3.14-slim}"
         TORCH_VERSION: "2.15.0"
+
+    # Writable paths are limited to explicit uploads/cache mounts and /tmp.
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:mode=1777
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "3"
 
     # Default: operator-provided, vector-search-capable external MongoDB.
     # Optional isolated local database: add compose.mongodb.local.yml.
@@ -67,7 +80,8 @@ services:
       interval: 15s
       timeout: 8s
       retries: 10
-      start_period: 90s
+      # Allow bounded index initialization and initial embedding model loading.
+      start_period: 240s
 
     stop_grace_period: 120s
     restart: unless-stopped
@@ -75,10 +89,25 @@ services:
   frontend:
     build:
       context: .
-      dockerfile: deployment/Dockerfile.demo.frontend
+      dockerfile: deployment/Dockerfile.frontend
+      args:
+        NODE_IMAGE: "${LM_NODE_IMAGE:-node:22-bookworm-slim}"
+        NGINX_IMAGE: "${LM_NGINX_IMAGE:-nginx:stable-alpine}"
+
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:mode=1777
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "3"
 
     ports:
-      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8080:8080"
 
     depends_on:
       backend:
@@ -88,12 +117,8 @@ services:
     healthcheck:
       test:
         [
-          "CMD",
-          "wget",
-          "-q",
-          "-O",
-          "/dev/null",
-          "http://127.0.0.1/"
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:8080/ && wget -q -O /dev/null http://127.0.0.1:8080/health"
         ]
       interval: 15s
       timeout: 5s
@@ -102,7 +127,7 @@ services:
     restart: unless-stopped
 
   jaeger:
-    image: jaegertracing/all-in-one:1.76.0
+    image: ${LM_JAEGER_IMAGE:-jaegertracing/all-in-one:1.76.0}
 
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
@@ -114,7 +139,7 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:latest
+    image: ${LM_PROMETHEUS_IMAGE:-prom/prometheus:latest}
 
     volumes:
       - ./deployment/monitoring/prometheus.demo.yml:/etc/prometheus/prometheus.yml:ro
