@@ -1,3 +1,5 @@
+"""Shared MongoDB client with bounded, credential-safe startup checks."""
+import asyncio
 import logging
 
 from pymongo import AsyncMongoClient
@@ -7,31 +9,65 @@ from pymongo.errors import PyMongoError
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
-
 _client: AsyncMongoClient | None = None
 
 
+def validate_topology(hello: dict) -> None:
+    """Legal knowledge replacement requires multi-document transactions."""
+    if not (hello.get("setName") or hello.get("msg") == "isdbgrid"):
+        raise RuntimeError(
+            "MongoDB must be a replica set or sharded deployment supporting transactions"
+        )
+    if hello.get("logicalSessionTimeoutMinutes") is None:
+        raise RuntimeError("MongoDB deployment does not support logical sessions")
+
+
 async def connect_to_mongo() -> None:
-    """Create the shared client and verify the database is reachable."""
+    """Publish the shared client only after connectivity and topology checks."""
     global _client
+    if _client is not None:
+        return
     settings = get_settings()
+    if not settings.mongodb_uri.strip():
+        raise RuntimeError("MONGODB_URI is not configured")
+    if not settings.mongodb_db_name.strip():
+        raise RuntimeError("MONGODB_DB_NAME is not configured")
 
-    if not settings.mongodb_uri:
-        raise RuntimeError("MONGODB_URI is not set. Check backend/.env")
-
-    _client = AsyncMongoClient(
-        settings.mongodb_uri,
-        serverSelectionTimeoutMS=5000,
-    )
-    await _client.admin.command("ping")  # fail fast if unreachable
-    logger.info("Connected to MongoDB (db=%s)", settings.mongodb_db_name)
+    client = None
+    connected = False
+    try:
+        timeout = settings.mongodb_connect_timeout_seconds
+        client = AsyncMongoClient(
+            settings.mongodb_uri,
+            serverSelectionTimeoutMS=int(timeout * 1000),
+            connectTimeoutMS=int(timeout * 1000),
+        )
+        async with asyncio.timeout(timeout):
+            await client.admin.command("ping")
+            validate_topology(await client.admin.command("hello"))
+            # Check access to the configured application database without writing.
+            await client[settings.mongodb_db_name].list_collection_names()
+        _client = client
+        connected = True
+    except (PyMongoError, TimeoutError, ValueError) as exc:
+        logger.error("MongoDB startup connectivity check failed: %s", type(exc).__name__)
+        raise RuntimeError(
+            "MongoDB connection failed; verify URI, credentials, network, TLS and database permissions"
+        ) from None
+    finally:
+        if client is not None and not connected:
+            try:
+                await client.close()
+            except Exception as exc:
+                logger.warning("MongoDB client cleanup failed: %s", type(exc).__name__)
+    logger.info("MongoDB connectivity and transaction topology verified")
 
 
 async def close_mongo_connection() -> None:
     global _client
-    if _client is not None:
-        await _client.close()
-        _client = None
+    client, _client = _client, None
+    if client is not None:
+        await client.close()
         logger.info("MongoDB connection closed")
 
 
@@ -43,12 +79,13 @@ def get_database() -> AsyncDatabase:
 
 
 async def ping_database() -> bool:
-    """Used by /health. Returns False instead of raising."""
+    """Bound health checks and avoid logging driver error text or URIs."""
     if _client is None:
         return False
     try:
-        await _client.admin.command("ping")
+        async with asyncio.timeout(min(5.0, get_settings().mongodb_connect_timeout_seconds)):
+            await _client.admin.command("ping")
         return True
-    except PyMongoError:
-        logger.exception("MongoDB ping failed")
+    except (PyMongoError, TimeoutError) as exc:
+        logger.warning("MongoDB ping failed: %s", type(exc).__name__)
         return False

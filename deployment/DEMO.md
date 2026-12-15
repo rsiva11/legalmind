@@ -14,6 +14,13 @@ Invoke-RestMethod http://127.0.0.1:16688/api/services
 
 Open http://127.0.0.1:8080 for the UI and http://127.0.0.1:16688 for Jaeger. FastAPI and Prometheus are not published to the host. The expected basic health status is `ok` with database `up`; Jaeger should list LegalMind after spans are exported.
 
+## Optional local database
+
+The default stack uses external MongoDB. To test without an external database,
+follow [the isolated Atlas Local deployment guide](MONGODB.md). It provides
+vector search and transactions, keeps existing data unchanged, and uses a
+different Compose project. Do not run both full stacks on the same host ports.
+
 ## Migrate an existing Docker installation
 
 Docker Compose project names cannot be changed in place. If upgrading an existing installation, finish active analysis jobs and stop any local backend using the same database. From the repository root, inspect the Compose projects first:

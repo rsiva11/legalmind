@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     mongodb_uri: str = Field(default="", repr=False)
     mongodb_db_name: str = "legalmind"
+    mongodb_connect_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
 
     groq_api_key: str = Field(default="", repr=False)
     jwt_secret_key: str = Field(default="", repr=False)

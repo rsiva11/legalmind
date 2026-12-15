@@ -36,3 +36,4 @@ data/legal_knowledge/*
 .envrc.local
 *.pem
 *.key
+backend/uploads-local/

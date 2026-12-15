@@ -1,0 +1,38 @@
+# Optional synthetic-data testing deployment only.
+# Use together with compose.demo.yml under project legalmind-local.
+name: legalmind-local
+
+services:
+  backend:
+    environment:
+      MONGODB_URI: "mongodb://legalmind_local:${LM_LOCAL_MONGODB_PASSWORD:?Set LM_LOCAL_MONGODB_PASSWORD in private .env.mongodb-local}@mongodb:27017/?authSource=admin&directConnection=true"
+      MONGODB_DB_NAME: legalmind_local
+      JWT_SECRET_KEY: "${LM_LOCAL_JWT_SECRET:?Set LM_LOCAL_JWT_SECRET in private .env.mongodb-local}"
+    volumes:
+      - type: bind
+        source: ./backend/uploads-local
+        target: /opt/legalmind/backend/uploads
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+  mongodb:
+    # Official single-node replica set with mongot/vector search.
+    # 8.0 series for development only; pin a verified digest for reproducibility.
+    image: mongodb/mongodb-atlas-local:8.0
+    hostname: mongodb
+    environment:
+      MONGODB_INITDB_ROOT_USERNAME: legalmind_local
+      MONGODB_INITDB_ROOT_PASSWORD: "${LM_LOCAL_MONGODB_PASSWORD:?Set LM_LOCAL_MONGODB_PASSWORD in private .env.mongodb-local}"
+    volumes:
+      - local-mongodb-data:/data/db
+      - local-mongodb-config:/data/configdb
+      - local-mongodb-search:/data/mongot
+    # Built-in image healthcheck covers database and search readiness.
+    # No host database port is published.
+    restart: unless-stopped
+
+volumes:
+  local-mongodb-data:
+  local-mongodb-config:
+  local-mongodb-search:

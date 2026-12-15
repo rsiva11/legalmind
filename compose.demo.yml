@@ -13,6 +13,8 @@ services:
         PYTHON_IMAGE: "python:3.14-slim"
         TORCH_VERSION: "2.15.0"
 
+    # Default: operator-provided, vector-search-capable external MongoDB.
+    # Optional isolated local database: add compose.mongodb.local.yml.
     env_file:
       - ./backend/.env
 

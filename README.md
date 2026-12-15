@@ -96,6 +96,15 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 Jaeger currently uses memory storage. Its traces are lost on restart; MongoDB records and upload files are separate. See [deployment guide](deployment/DEMO.md) for operations and shutdown.
 
+## Optional isolated local MongoDB
+
+The default Docker deployment continues to use the configured external database.
+For a self-contained synthetic-data test stack, use the optional Atlas Local
+overlay. It includes MongoDB Vector Search and keeps database volumes, uploads
+and JWT configuration separate from existing installations.
+Follow [MongoDB infrastructure and local deployment](deployment/MONGODB.md).
+The local image is for development/testing only, not commercial production.
+
 ## Demonstration workflow
 
 Sign in as a regular user, upload a synthetic PDF/DOCX/TXT contract, wait until it is ready, select India (`IN`) and Service Agreement (`service_agreement`) and start analysis. Observe the agent progress. If review is required, sign in as the authorized administrator and inspect the evidence and limitations before deciding. Return to the authorized user and view or export the released report. Demonstrate document Q&A, the legal assistant, tracing, analytics and audit history. An incomplete risk assessment is an honest limitation, not a reason to fabricate missing contractual facts.
