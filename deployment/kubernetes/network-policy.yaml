@@ -1,0 +1,25 @@
+# Requires a CNI that implements NetworkPolicy. Backend egress remains open
+# for the external MongoDB, Groq and model download endpoints.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: legalmind-backend-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: legalmind
+      app.kubernetes.io/component: backend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: legalmind
+              app.kubernetes.io/component: frontend
+        # Operator-authorized scraper pods in the same namespace only.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: monitoring
+      ports:
+        - protocol: TCP
+          port: 8000

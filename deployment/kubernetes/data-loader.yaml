@@ -1,0 +1,39 @@
+# Explicit one-time/operator-only data provisioning. Not part of the base.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: legalmind-data-loader
+  namespace: legalmind-staging
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: loader
+      image: busybox:1.37
+      command: ["sleep", "86400"]
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+      resources:
+        requests:
+          cpu: 25m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+      volumeMounts:
+        - name: data
+          mountPath: /opt/legalmind/data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: legalmind-rule-knowledge-data

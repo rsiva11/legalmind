@@ -66,3 +66,7 @@ Multiple backend workers are not supported because the job and TPM
 coordination is process-local. Test the production host's UID 10001 volume
 permissions and storage capacity. A Docker build alone does not establish
 legal accuracy, production security, or runtime availability.
+
+For an optional isolated Kubernetes staging deployment of the same images,
+see [the Kubernetes guide](kubernetes/README.md). The Compose stack is
+unchanged and should never share an active database with Kubernetes.

@@ -1,0 +1,46 @@
+name: Kubernetes manifest validation
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deployment/kubernetes/**"
+      - "deployment/nginx.conf"
+      - "tests/backend/unit/test_kubernetes_manifests.py"
+      - ".github/workflows/kubernetes-validation.yml"
+  pull_request:
+    paths:
+      - "deployment/kubernetes/**"
+      - "deployment/nginx.conf"
+      - "tests/backend/unit/test_kubernetes_manifests.py"
+      - ".github/workflows/kubernetes-validation.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.34.1"
+      - name: Render manifests
+        run: kubectl kustomize deployment/kubernetes > /tmp/legalmind-kubernetes.yaml
+      - name: Check deployment safety invariants
+        run: |
+          python -m pip install pytest PyYAML==6.0.3
+          python -m pytest tests/backend/unit/test_kubernetes_manifests.py -q
+      - name: Check rendered resources
+        run: |
+          python - <<'PY'
+          import yaml
+          with open("/tmp/legalmind-kubernetes.yaml") as stream:
+              resources = list(yaml.safe_load_all(stream))
+          assert len(resources) == 11, len(resources)
+          assert all(r["kind"] == "Namespace" or r["metadata"]["namespace"] == "legalmind-staging" for r in resources)
+          assert not any(r["kind"] in {"Secret", "Ingress", "HorizontalPodAutoscaler"} for r in resources)
+          PY

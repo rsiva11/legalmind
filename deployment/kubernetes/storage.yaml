@@ -1,0 +1,31 @@
+# Requires a CSI storage driver supporting ReadWriteOncePod (Kubernetes 1.29+).
+# Set the storageClassName through an environment-specific overlay if needed.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: legalmind-uploads
+spec:
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: legalmind-model-cache
+spec:
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: legalmind-rule-knowledge-data
+spec:
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests:
+      storage: 10Gi

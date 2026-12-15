@@ -1,0 +1,9 @@
+# Database configuration only. A plain MongoDB pod cannot satisfy Vector Search.
+# Supply the actual MONGODB_URI in the separately provisioned legalmind-runtime Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: legalmind-mongodb
+data:
+  MONGODB_DB_NAME: "legalmind_staging"
+  MONGODB_CONNECT_TIMEOUT_SECONDS: "15"

@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: legalmind-config
+data:
+  APP_ENV: "testing"
+  APP_NAME: "LegalMind"
+  LOG_LEVEL: "INFO"
+  ENABLE_DEV_ENDPOINTS: "false"
+  DEV_USER_API_KEY: ""
+  DEV_REVIEWER_API_KEY: ""
+  UPLOAD_DIR: "/opt/legalmind/backend/uploads"
+  POLICIES_DIR: "/opt/legalmind/data/company_policies"
+  RISK_RULES_DIR: "/opt/legalmind/data/risk_rules"
+  RULE_REGISTRY_DIR: "/opt/legalmind/data/rule_registry"
+  KNOWLEDGE_DIR: "/opt/legalmind/data/legal_knowledge"
+  OTEL_ENABLED: "true"
+  OTEL_PROMETHEUS_ENABLED: "true"
+  # Supply OTEL_OTLP_ENDPOINT and JAEGER_QUERY_URL here only after provisioning
+  # supported, private telemetry services. Default operation has local traces.
+  WORKFLOW_TIMEOUT_SECONDS: "600"
+  DATABASE_INIT_TIMEOUT_SECONDS: "180"

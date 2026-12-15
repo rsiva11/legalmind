@@ -104,6 +104,14 @@ The existing `compose.demo.yml` command and browser URLs remain unchanged.
 See [Docker deployment standard](deployment/DOCKER.md) for image security,
 validation and production release gates.
 
+## Optional Kubernetes staging deployment
+
+An isolated, single-backend Kubernetes reference is available under
+[deployment/kubernetes](deployment/kubernetes/README.md). It uses external
+vector-capable MongoDB, operator-provisioned secrets, persistent storage and
+private ClusterIP services. It is not required for Docker Compose, and is
+not a validated production cluster or horizontally scalable deployment.
+
 ## LLM reliability
 
 Provider admission and execution are explicitly bounded. The default FIFO
