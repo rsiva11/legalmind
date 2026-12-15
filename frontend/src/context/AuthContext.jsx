@@ -13,33 +13,15 @@ import {
   logoutUser,
 } from "../api/auth";
 
+import { validateUser } from "./authSession.js";
+
 import {
   getToken,
   setToken,
+  SESSION_EXPIRED_EVENT,
 } from "../api/client";
 
 const AuthContext = createContext(null);
-
-const VALID_ROLES = new Set([
-  "admin",
-  "user",
-]);
-
-function validateUser(user) {
-  if (
-    !user ||
-    typeof user.user_id !== "string" ||
-    !user.user_id ||
-    !VALID_ROLES.has(user.role) ||
-    user.is_active === false
-  ) {
-    throw new Error(
-      "Your account is not authorized. Please contact an administrator."
-    );
-  }
-
-  return user;
-}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -82,10 +64,18 @@ export function AuthProvider({ children }) {
       }
     }
 
+    function onExpiredSession() {
+      generation.current += 1;
+      setUser(null);
+      setLoading(false);
+    }
+
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpiredSession);
     restoreSession();
 
     return () => {
       active = false;
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onExpiredSession);
     };
   }, []);
 

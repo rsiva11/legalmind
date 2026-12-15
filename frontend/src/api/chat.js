@@ -1,5 +1,5 @@
 
-import { apiRequest } from "./client";
+import { apiRequest } from "./client.js";
 
 const ID_PATTERN = /^[a-f0-9]{32}$/;
 

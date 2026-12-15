@@ -1,6 +1,6 @@
 
-import { apiRequest } from "./client";
-import { timeRangeParams } from "../utils/timeRange";
+import { apiRequest } from "./client.js";
+import { timeRangeParams } from "../utils/timeRange.js";
 
 // Review management
 export const getReviewQueue = () => apiRequest("/api/v1/review/queue");

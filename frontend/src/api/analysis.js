@@ -4,11 +4,10 @@ import {
   getToken,
   getSessionVersion,
   assertCurrentSession,
-} from "./client";
-
-const BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || ""
-).replace(/\/+$/, "");
+  BASE_URL,
+  fetchForSession,
+  invalidateExpiredSession,
+} from "./client.js";
 
 const ID_PATTERN = /^[a-f0-9]{32}$/;
 
@@ -101,7 +100,7 @@ async function downloadReport(
     );
   }
 
-  const response = await fetch(
+  const response = await fetchForSession(
     `${BASE_URL}/api/v1/reports/${jobId}/${format}`,
     {
       method: "GET",
@@ -114,12 +113,14 @@ async function downloadReport(
       },
       cache: "no-store",
       redirect: "error",
-    }
+    },
+    version
   );
 
   assertCurrentSession(version);
 
   if (!response.ok) {
+    invalidateExpiredSession(version, response.status);
     const messages = {
       401: "Your session has expired. Please sign in again.",
       403: "You do not have permission to download this report.",
@@ -128,10 +129,12 @@ async function downloadReport(
       422: "The report could not be generated.",
     };
 
-    throw new Error(
+    const error = new Error(
       messages[response.status] ||
         `Report download failed (${response.status}).`
     );
+    error.status = response.status;
+    throw error;
   }
 
   const contentType =
@@ -144,6 +147,10 @@ async function downloadReport(
     throw new Error(
       "The server did not return a valid PDF response."
     );
+  }
+
+  if (format === "markdown" && !/^(text\/markdown|text\/plain)(?:\s*;|$)/i.test(contentType)) {
+    throw new Error("The server did not return a valid Markdown response.");
   }
 
   const blob = await response.blob();

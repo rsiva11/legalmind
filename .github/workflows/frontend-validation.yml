@@ -29,7 +29,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: node --test tests/timeRange.test.js
+      - run: npm test
       - run: npm run build
       - name: Check backend Python syntax
         working-directory: backend

@@ -161,6 +161,22 @@ and JWT configuration separate from existing installations.
 Follow [MongoDB infrastructure and local deployment](deployment/MONGODB.md).
 The local image is for development/testing only, not commercial production.
 
+## Frontend quality assurance
+
+Run the dependency-free Node regression tests and production build:
+
+```powershell
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
+The tests exercise API request handling, account-session boundaries, contract
+upload and analysis, report errors, chat, review requests, time filters and
+risk presentation. GitHub Actions runs the same suite. Mocked API tests do
+not replace real browser and backend integration testing.
+
 ## Contract API boundaries
 
 Contract uploads and lifecycle operations use `/api/v1/contracts`.

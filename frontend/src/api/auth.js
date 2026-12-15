@@ -1,4 +1,4 @@
-import { apiRequest, setToken } from "./client";
+import { apiRequest, setToken } from "./client.js";
 
 export async function loginUser({ email, password }) {
   const data = await apiRequest("/api/v1/auth/login", {
