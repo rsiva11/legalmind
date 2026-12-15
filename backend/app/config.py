@@ -49,8 +49,12 @@ class Settings(BaseSettings):
 
     groq_model: str = "openai/gpt-oss-120b"
     groq_native_contract_schema: bool = False
-    groq_timeout_seconds: float = 30.0
-    groq_max_retries: int = 2
+    # Bound provider execution, FIFO admission, and all attempts together.
+    groq_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    groq_admission_timeout_seconds: float = Field(default=65.0, ge=0, le=300)
+    groq_retry_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    groq_call_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    groq_max_retries: int = Field(default=2, ge=0, le=5)
 
     llm_temperature: float = 0.1
     llm_max_tokens: int = 1024
@@ -105,8 +109,8 @@ class Settings(BaseSettings):
 
     # Must match the provider's actual provisioned TPM.
     # Zero disables only the local token limiter.
-    groq_tpm_limit: int = 8000
-    groq_tpm_safety: float = 0.9
+    groq_tpm_limit: int = Field(default=8000, ge=0)
+    groq_tpm_safety: float = Field(default=0.9, gt=0, le=1)
 
     reviews_collection: str = "reviews"
     review_hold_flagged: bool = True

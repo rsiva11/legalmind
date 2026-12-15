@@ -10,6 +10,7 @@ from app.agents.verification.optimized_agent import (
     OptimizedVerificationAgent,
 )
 from app.config import get_settings
+from app.llm.groq_client import close_groq_client, get_limiter
 from app.core.roles import ADMIN, USER
 from app.core.security import configured_keys
 from app.database.initialize import initialize_database
@@ -151,6 +152,7 @@ async def lifespan(app: FastAPI):
     settings.validate_development_access()
     settings.validate_runtime_credentials()
     settings.validate_observability_configuration()
+    get_limiter()  # Validate effective TPM configuration before startup.
 
     try:
         # 1. Initialize observability.
@@ -298,10 +300,12 @@ async def lifespan(app: FastAPI):
 
             finally:
                 try:
-                    await close_mongo_connection()
-
+                    await close_groq_client()
                 finally:
-                    shutdown_opentelemetry()
+                    try:
+                        await close_mongo_connection()
+                    finally:
+                        shutdown_opentelemetry()
 
         logger.info(
             "LegalMind application shutdown completed",

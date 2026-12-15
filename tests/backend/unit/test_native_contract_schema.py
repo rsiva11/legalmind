@@ -65,7 +65,8 @@ def test_default_preserves_legacy_call(monkeypatch):
 
 
 def test_provider_format_is_reserved(monkeypatch):
-    settings = SimpleNamespace(groq_model=MODEL, llm_max_tokens=100, groq_max_retries=0)
+    settings = SimpleNamespace(groq_model=MODEL, llm_max_tokens=100, groq_max_retries=0,
+                               groq_call_timeout_seconds=120, groq_admission_timeout_seconds=65)
     monkeypatch.setattr(groq_client, "get_settings", lambda: settings)
     monkeypatch.setattr(groq_client, "ensure_budget", lambda: None)
     reservations = []

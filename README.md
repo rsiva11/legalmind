@@ -96,6 +96,15 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 Jaeger currently uses memory storage. Its traces are lost on restart; MongoDB records and upload files are separate. See [deployment guide](deployment/DEMO.md) for operations and shutdown.
 
+## LLM reliability
+
+Provider admission and execution are explicitly bounded. The default FIFO
+admission allowance is 65 seconds (covers a normal 60-second TPM window),
+each provider attempt is bounded to 30 seconds, and the complete logical
+call is bounded to 120 seconds, including retries. Retry windows are
+bounded to 60 seconds with at most two retries by default. These limits
+are not a latency SLA. See [LLM reliability configuration](docs/architecture/llm-reliability.md).
+
 ## Database initialization
 
 On startup LegalMind ensures ordinary MongoDB indexes and both vector indexes

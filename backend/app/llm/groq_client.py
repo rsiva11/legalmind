@@ -36,11 +36,24 @@ from app.observability.tracing import trace_llm_call
 logger = logging.getLogger(__name__)
 
 
-MAX_RETRY_WAIT_SECONDS = 60.0
-
-MAX_ADMISSION_WAIT_SECONDS : float | None = None
-
 MAX_RETRY_JITTER_SECONDS = 0.25
+
+# Retry explicit transient HTTP responses only. Ambiguous network/timeout
+# failures are not automatically replayed because inference may have run.
+RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
+
+
+class LLMCallTimeout(TimeoutError):
+    """The complete logical LLM call exceeded its deadline."""
+
+
+class LLMProviderTimeout(TimeoutError):
+    """One dispatched provider attempt exceeded its execution deadline."""
+
+
+def _bounded_ms(seconds: float) -> int:
+    """Keep extreme provider cooldown values within signed telemetry bounds."""
+    return int(min(max(0.0, seconds), 2**53) * 1000)
 
 SAFE_FINISH_REASONS = frozenset({
     "stop",
@@ -92,6 +105,19 @@ def _get_client() -> AsyncGroq:
         # must pass through application token accounting.
         max_retries=0,
     )
+
+
+async def close_groq_client() -> None:
+    """Close the shared SDK client after workers have stopped."""
+    try:
+        if _get_client.cache_info().currsize:
+            async with asyncio.timeout(5):
+                await _get_client().close()
+    except Exception as exc:
+        logger.warning("Groq client shutdown failed: %s", type(exc).__name__)
+    finally:
+        _get_client.cache_clear()
+        get_limiter.cache_clear()
 
 
 @lru_cache
@@ -487,137 +513,96 @@ async def chat(
         estimated_prompt + cap + response_format_token_reservation(response_format)
     )
 
-    total_waited_ms = 0
-
-    retry_deadline: float | None = None
-
-    last_throttle: GroqError | None = None
-
-    for attempt in range(
-        1,
-        retries + 2,
-    ):
-
-        ensure_budget()
-
-        admission_wait = (
-            MAX_ADMISSION_WAIT_SECONDS
-        )
-
-        if retry_deadline is not None:
-
-            remaining = (
-                retry_deadline
-                - time.monotonic()
+    # The outer deadline includes FIFO admission, provider I/O, backoff and
+    # all application-owned retries; workflow cancellation remains independent.
+    deadline = asyncio.timeout(settings.groq_call_timeout_seconds)
+    try:
+        async with deadline:
+            return await _chat_with_retries(
+                settings=settings, messages=messages, model_name=model_name,
+                temperature=temperature, cap=cap, reserved=reserved,
+                retries=retries, response_format=response_format,
             )
+    except TimeoutError:
+        if deadline.expired():
+            raise LLMCallTimeout("LLM call deadline exceeded") from None
+        raise
 
+
+async def _chat_with_retries(
+    *, settings, messages: list[dict[str, str]], model_name: str,
+    temperature: float | None, cap: int, reserved: int, retries: int,
+    response_format: dict | None,
+) -> LLMResult:
+    total_waited_ms = 0
+    retry_deadline: float | None = None
+    last_error: GroqError | None = None
+
+    for attempt in range(1, retries + 2):
+        ensure_budget()
+        admission_wait = settings.groq_admission_timeout_seconds
+        if retry_deadline is not None:
+            remaining = retry_deadline - time.monotonic()
             if remaining <= 0:
-
-                if last_throttle is not None:
-                    raise last_throttle
-
-                raise RateLimitWaitExceeded(
-                    "Provider retry deadline exceeded"
-                )
-
-            admission_wait = remaining
+                assert last_error is not None
+                raise last_error
+            admission_wait = min(admission_wait, remaining)
 
         try:
-
-            with reserve_budget(reserved):
-
-                result = await _execute_chat(
-                    messages=messages,
-                    model_name=model_name,
-                    temperature=temperature,
-                    cap=cap,
-                    reserved=reserved,
-                    attempt=attempt,
-                    max_wait_seconds=admission_wait,
-                    **({"response_format": response_format} if response_format is not None else {}),
-                )
-
-            return result.model_copy(
-                update={
-                    "waited_ms": (
-                        result.waited_ms
-                        + total_waited_ms
-                    ),
-                }
+            # A retry deadline covers subsequent admission AND provider execution.
+            retry_scope = asyncio.timeout(
+                None if retry_deadline is None else max(0.0, retry_deadline - time.monotonic())
             )
-
+            async with retry_scope:
+                with reserve_budget(reserved):
+                    result = await _execute_chat(
+                        messages=messages, model_name=model_name,
+                        temperature=temperature, cap=cap, reserved=reserved,
+                        attempt=attempt, max_wait_seconds=admission_wait,
+                        **({"response_format": response_format} if response_format is not None else {}),
+                    )
+            return result.model_copy(update={"waited_ms": result.waited_ms + total_waited_ms})
         except RateLimitWaitExceeded:
-
-            # Preserve the original provider throttle
-            # error when retry admission expires.
-            if last_throttle is not None:
-                raise last_throttle from None
-
+            if last_error is not None:
+                raise last_error from None
             raise
-
+        except TimeoutError:
+            if retry_scope.expired() and last_error is not None:
+                raise last_error from None
+            raise
         except GroqError as exc:
-
-            if _status_code(exc) != 429:
+            status = _status_code(exc)
+            if status not in RETRYABLE_STATUS_CODES or attempt > retries:
                 raise
-
-            if attempt > retries:
-                raise
-
-            last_throttle = exc
-
+            last_error = exc
             if retry_deadline is None:
+                retry_deadline = time.monotonic() + settings.groq_retry_timeout_seconds
 
-                retry_deadline = (
-                    time.monotonic()
-                    + MAX_RETRY_WAIT_SECONDS
-                )
-
-            cooldown = (
-                get_limiter()
-                .cooldown_remaining
-            )
-
-            remaining = max(
-                0.0,
-                retry_deadline
-                - time.monotonic(),
-            )
-
-            if (
-                remaining <= 0
-                or cooldown > remaining
-            ):
-
+            # 429 uses the process-wide cooldown already registered by the
+            # failed attempt. Explicit gateway/service errors use local backoff.
+            delay = (get_limiter().cooldown_remaining if status == 429
+                     else _retry_delay(exc, attempt))
+            remaining = retry_deadline - time.monotonic()
+            if remaining <= 0 or delay >= remaining:
                 logger.warning(
-                    "Provider retry budget exhausted: "
-                    "attempt=%d cooldown_ms=%d "
-                    "remaining_ms=%d",
-                    attempt,
-                    int(cooldown * 1000),
-                    int(remaining * 1000),
+                    "Provider retry deadline exhausted: attempt=%d status=%s",
+                    attempt, status,
                 )
-
                 raise
 
-            total_waited_ms += getattr(
-                exc,
-                "_legalmind_waited_ms",
-                0,
-            )
-
+            total_waited_ms += getattr(exc, "_legalmind_waited_ms", 0)
             logger.warning(
-                "Groq throttled request: "
-                "attempt=%d/%d cooldown_ms=%d "
-                "retry_remaining_ms=%d",
-                attempt,
-                retries + 1,
-                int(cooldown * 1000),
-                int(remaining * 1000),
+                "Retryable Groq response: attempt=%d/%d status=%s delay_ms=%d",
+                attempt, retries + 1, status, _bounded_ms(delay),
             )
+            if status != 429:
+                wait_started = time.perf_counter()
+                # Outer call deadline and caller cancellation also bound sleep.
+                async with asyncio.timeout(remaining):
+                    await asyncio.sleep(delay)
+                total_waited_ms += _elapsed_ms(wait_started)
 
-    raise RuntimeError(
-        "Unexpected provider retry termination"
-    )
+    raise RuntimeError("Unexpected provider retry termination")
 
 
 async def _execute_chat(
@@ -741,19 +726,25 @@ async def _execute_chat(
 
         try:
 
-            response = (
-                await client.chat.completions.create(
-                    model=model_name,
-                    messages=messages,
-                    temperature=(
-                        settings.llm_temperature
-                        if temperature is None
-                        else temperature
-                    ),
-                    max_tokens=cap,
-                    **extra,
-                )
-            )
+            # SDK transport timeouts are not necessarily a wall-clock bound.
+            provider_scope = asyncio.timeout(settings.groq_timeout_seconds)
+            try:
+                async with provider_scope:
+                    response = await client.chat.completions.create(
+                        model=model_name,
+                        messages=messages,
+                        temperature=(
+                            settings.llm_temperature
+                            if temperature is None
+                            else temperature
+                        ),
+                        max_tokens=cap,
+                        **extra,
+                    )
+            except TimeoutError:
+                if provider_scope.expired():
+                    raise LLMProviderTimeout("Provider attempt deadline exceeded") from None
+                raise
 
             latency_ms = _elapsed_ms(
                 started
@@ -903,11 +894,12 @@ async def _execute_chat(
 
                 span.set_attribute(
                     "llm.cooldown_ms",
-                    int(delay * 1000),
+                    _bounded_ms(delay),
                 )
 
-                # Keep the local reservation because
-                # rejected requests can affect quotas.
+            if status in RETRYABLE_STATUS_CODES:
+                # Keep the local reservation because rejected or failed
+                # requests can affect quotas.
                 try:
 
                     setattr(
