@@ -153,11 +153,14 @@ async def lifespan(app: FastAPI):
     # Validate before opening network connections or starting services.
     settings.validate_development_access()
     settings.validate_runtime_credentials()
+    settings.validate_observability_configuration()
 
     try:
         # 1. Initialize observability.
 
         if settings.otel_enabled:
+            if not settings.otel_otlp_endpoint:
+                logger.warning("OTLP export is not configured; new traces remain in local memory")
             init_opentelemetry(
                 service_name=settings.app_name,
                 environment=settings.app_env,

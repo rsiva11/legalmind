@@ -1,5 +1,7 @@
 
 from functools import lru_cache
+import math
+from urllib.parse import urlsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -149,6 +151,33 @@ class Settings(BaseSettings):
                 raise RuntimeError("Development API keys must contain at least 16 characters")
             if len(set(keys)) != len(keys):
                 raise RuntimeError("Development API keys must be distinct")
+
+    def validate_observability_configuration(self) -> None:
+        """Validate explicit HTTP base URLs without making network calls."""
+        if not math.isfinite(self.jaeger_query_timeout_seconds) or self.jaeger_query_timeout_seconds <= 0:
+            raise RuntimeError("JAEGER_QUERY_TIMEOUT_SECONDS must be finite and positive")
+        endpoints = [("JAEGER_QUERY_URL", self.jaeger_query_url)]
+        if self.otel_otlp_endpoint:
+            endpoints.append(("OTEL_OTLP_ENDPOINT", self.otel_otlp_endpoint))
+        for name, value in endpoints:
+            try:
+                parsed = urlsplit(value)
+                valid = (
+                    value == value.strip()
+                    and not any(char.isspace() for char in value)
+                    and parsed.scheme in {"http", "https"}
+                    and bool(parsed.hostname)
+                    and parsed.username is None
+                    and parsed.password is None
+                    and not parsed.query
+                    and not parsed.fragment
+                    and (parsed.port is None or parsed.port > 0)
+                    and not parsed.path.rstrip("/").endswith(("/api/traces", "/v1/traces"))
+                )
+            except ValueError:
+                valid = False
+            if not valid:
+                raise RuntimeError(f"{name} must be an HTTP(S) base URL without credentials or trace API suffix")
 
     def validate_runtime_credentials(self) -> None:
         """Reject incomplete runtime configuration without revealing values.

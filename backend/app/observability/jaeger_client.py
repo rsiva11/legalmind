@@ -247,7 +247,7 @@ class JaegerTraceClient:
                     "Jaeger query failed"
                 )
 
-            traces = payload.get("data") or []
+            traces = payload.get("data")
 
             if not isinstance(traces, list):
                 raise ValueError(
@@ -260,10 +260,13 @@ class JaegerTraceClient:
                     continue
 
                 if item.get("traceID") == trace_id:
-                    return self._normalize_trace(
-                        item
-                    )
+                    spans = self._normalize_trace(item)
+                    if not spans:
+                        raise ValueError("Jaeger returned a trace without spans")
+                    return spans
 
+            if traces:
+                raise ValueError("Jaeger returned an unrelated trace")
             return []
 
         except (

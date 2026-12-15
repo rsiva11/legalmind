@@ -30,6 +30,8 @@ services:
 
       OTEL_ENABLED: "true"
       OTEL_PROMETHEUS_ENABLED: "true"
+      # Container-to-container addresses, not host-published ports.
+      # The private backend/.env may contain host-mode URLs; these override them.
       OTEL_OTLP_ENDPOINT: http://jaeger:4318
       JAEGER_QUERY_URL: http://jaeger:16686
 

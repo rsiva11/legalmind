@@ -48,6 +48,38 @@ docker compose -p legalmind-monitoring -f docker-compose.yml down
 
 The standalone project scrapes the host backend on port 8000 and exposes Jaeger on loopback ports 16687/4318 and Prometheus on loopback port 9090. It has separate named volumes and does not replace the full application's internal monitoring.
 
+## Verify end-to-end Jaeger connectivity
+
+Host ports are not interchangeable with Docker service ports:
+
+| Backend execution mode | OTLP HTTP base | Jaeger query base | Browser UI |
+| --- | --- | --- | --- |
+| Host with standalone monitoring | http://127.0.0.1:4318 | http://127.0.0.1:16687 | http://127.0.0.1:16687 |
+| Full Docker stack | http://jaeger:4318 | http://jaeger:16686 | http://127.0.0.1:16688 |
+
+Compose environment entries override private dotenv values. Do not change the
+Docker query URL to localhost or a published host port. For host execution,
+set the host-mode values in the private backend environment and start the
+standalone monitoring project.
+
+After the backend is healthy, verify the actual export and query path with a
+new health-request trace. This probe prints no configuration values or span
+payloads, does not require login, and makes no LLM calls.
+
+```powershell
+# Full Docker stack, from repository root:
+docker compose -p legalmind -f compose.demo.yml exec -T backend python -m app.observability.check_connectivity
+# Host backend, from backend directory:
+python -m app.observability.check_connectivity
+```
+
+A successful probe proves a fresh backend trace reached Jaeger and was retrieved
+using the backend's effective query URL. Failure exits nonzero. If telemetry is
+unavailable, the application keeps its existing memory-only trace fallback;
+this is degraded observability, not proof of retained trace history. The probe
+does not test historical retention or constitute a commercial production gate
+by itself.
+
 ## Live smoke test
 
 Use the existing backend Python environment with httpx installed. Set credentials only for dedicated test accounts in the current PowerShell session:
