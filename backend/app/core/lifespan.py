@@ -162,6 +162,9 @@ async def lifespan(app: FastAPI):
 
     app.state.ready = False
 
+    # Validate before opening network connections or starting services.
+    settings.validate_runtime_credentials()
+
     try:
         # 1. Initialize observability.
 

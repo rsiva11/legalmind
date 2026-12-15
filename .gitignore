@@ -31,3 +31,8 @@ data/legal_knowledge/*
 !data/legal_knowledge/manifest.yaml
 !data/legal_knowledge/manifest.example.yaml
 !data/legal_knowledge/.gitkeep
+
+# Local dotenv and private credential material
+.envrc.local
+*.pem
+*.key

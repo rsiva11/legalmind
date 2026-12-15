@@ -10,11 +10,11 @@ class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
 
-    mongodb_uri: str = ""
+    mongodb_uri: str = Field(default="", repr=False)
     mongodb_db_name: str = "legalmind"
 
-    groq_api_key: str = ""
-    jwt_secret_key: str = ""
+    groq_api_key: str = Field(default="", repr=False)
+    jwt_secret_key: str = Field(default="", repr=False)
 
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
@@ -107,8 +107,8 @@ class Settings(BaseSettings):
     reviews_collection: str = "reviews"
     review_hold_flagged: bool = True
 
-    dev_user_api_key: str = ""
-    dev_reviewer_api_key: str = ""
+    dev_user_api_key: str = Field(default="", repr=False)
+    dev_reviewer_api_key: str = Field(default="", repr=False)
     enable_dev_endpoints: bool = False
 
     documents_collection: str = "documents"
@@ -127,7 +127,24 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
+
+    def validate_runtime_credentials(self) -> None:
+        """Reject incomplete runtime configuration without revealing values.
+
+        Called during application startup, not during import, so offline
+        unit tests and administrative tools can load settings independently.
+        """
+        missing = []
+        if not self.mongodb_uri.strip():
+            missing.append("MONGODB_URI must be configured")
+        if not self.groq_api_key.strip():
+            missing.append("GROQ_API_KEY must be configured")
+        if len(self.jwt_secret_key.strip()) < 32:
+            missing.append("JWT_SECRET_KEY must contain at least 32 characters")
+        if missing:
+            raise RuntimeError("Invalid runtime credentials: " + "; ".join(missing))
 
 
 @lru_cache

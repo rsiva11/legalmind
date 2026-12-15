@@ -56,7 +56,7 @@ git clone https://github.com/rsiva11/legalmind.git
 cd legalmind
 ```
 
-2. Create a **private** `backend/.env` using your own credentials. Existing validated installations can reuse their environment. The following is a template, not a runnable secret configuration:
+2. Copy `backend/.env.example` to a **private** `backend/.env` and configure your own credentials. Replace any previously exposed credentials before use. See the [credential handling and incident response guide](docs/security/credential-management.md). The following is a template, not a runnable secret configuration:
 
 ```dotenv
 APP_ENV=testing
@@ -109,6 +109,7 @@ cd backend
 python -m pip check
 python -m pytest ../tests/backend/unit -q --tb=short
 python ../scripts/audit_security.py
+python ../scripts/check_tracked_secrets.py
 cd ../frontend
 npm ci
 node --test tests/timeRange.test.js
