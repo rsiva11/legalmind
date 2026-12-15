@@ -89,3 +89,30 @@ operator access, managed secret delivery and rotation, and supported
 persistent telemetry. Kubernetes has a separate optional scraper secret;
 see the Kubernetes guide. The Nginx blocks must remain in place even when
 backend authentication is enabled.
+
+## Troubleshooting an existing Docker stack
+
+A healthy backend, ready vector indexes and successful Jaeger export do
+not establish successful Prometheus scraping. The metrics probe reports
+the exact failing boundary (token readability, local authentication,
+gateway restriction, or target health) using fixed messages and status
+codes. Internal probe requests bypass environment HTTP proxies.
+
+Finish active jobs before recreating containers. Preserve existing tokens
+and all data. If the deployment is using old mounted files or loaded scrape
+configuration, initialize the existing credential idempotently and recreate
+the relevant services (Jaeger is not recreated):
+
+```powershell
+python manage.py init-monitoring
+docker compose -p legalmind -f compose.demo.yml up -d --build --force-recreate --no-deps --wait --wait-timeout 600 backend prometheus
+docker compose -p legalmind -f compose.demo.yml exec -T backend python -m app.observability.check_metrics
+```
+
+Keep frontend and Jaeger running when using the no-deps recovery command.
+A missing or unreadable token in either container requires correcting the
+private file/mount permissions; do not print the token, disable authentication,
+or rotate the token as an initial troubleshooting step. An anonymous metrics
+200 or a gateway diagnostic 200 is a security failure, not a reason to
+weaken the check. If it still fails, use the fixed FAIL line to identify
+the affected service before making further changes.
