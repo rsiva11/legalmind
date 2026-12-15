@@ -51,12 +51,10 @@ export function submitFullAnalysis(
   }
 
   return apiRequest(
-    "/api/v1/analysis/jobs",
+    `/api/v1/contracts/${documentId}/analysis`,
     {
       method: "POST",
       body: JSON.stringify({
-        document_id: documentId,
-        mode: "full_analysis",
         jurisdiction,
         contract_type: contractType,
       }),

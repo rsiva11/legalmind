@@ -8,6 +8,7 @@ from app.api.v1 import (
     auth,
     chat,
     compliance,
+    contracts,
     documents,
     observability,
     reports,
@@ -47,10 +48,14 @@ def build_api_router(
     )
 
     # ---------------------------------------------------------
-    # Document management (canonical contract resource lifecycle).
-    # Analysis jobs, assessments and reports have their own routers below.
-    # No separate /contracts alias: preserve one authorization path.
+    # Contract resources and backward-compatible document lifecycle APIs.
     # ---------------------------------------------------------
+
+    router.include_router(
+        contracts.router,
+        prefix="/contracts",
+        tags=["contracts"],
+    )
 
     router.include_router(
         documents.router,

@@ -74,7 +74,7 @@ export function uploadDocument(file) {
   );
 
   return apiRequest(
-    "/api/v1/documents/upload",
+    "/api/v1/contracts/upload",
     {
       method: "POST",
       body: form,
@@ -94,7 +94,7 @@ export function listDocuments(limit = 50) {
   }
 
   return apiRequest(
-    `/api/v1/documents?limit=${limit}`
+    `/api/v1/contracts?limit=${limit}`
   );
 }
 
@@ -102,7 +102,7 @@ export function getDocument(documentId) {
   validateDocumentId(documentId);
 
   return apiRequest(
-    `/api/v1/documents/${documentId}`
+    `/api/v1/contracts/${documentId}`
   );
 }
 
@@ -110,7 +110,7 @@ export function deleteDocument(documentId) {
   validateDocumentId(documentId);
 
   return apiRequest(
-    `/api/v1/documents/${documentId}`,
+    `/api/v1/contracts/${documentId}`,
     {
       method: "DELETE",
     }

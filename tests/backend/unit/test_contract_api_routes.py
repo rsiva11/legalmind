@@ -11,13 +11,18 @@ from app.api.router import build_api_router
 from app.config import get_settings
 from app.core.middleware import register_security_middleware
 from app.core.security import create_access_token
-from app.orchestration.orchestrator import Orchestrator
+from app.orchestration.orchestrator import Orchestrator, Submission
 from app.services.document_service import DocumentService
 
 DOC = "a" * 32
 JOB = "b" * 32
 PREFIX = "/api/v1"
 ROUTES = [
+    ("post", "/contracts/upload", "202"),
+    ("get", "/contracts", "200"),
+    ("get", "/contracts/{contract_id}", "200"),
+    ("delete", "/contracts/{contract_id}", "204"),
+    ("post", "/contracts/{contract_id}/analysis", "202"),
     ("post", "/documents/upload", "202"),
     ("get", "/documents", "200"),
     ("get", "/documents/{document_id}", "200"),
@@ -76,7 +81,6 @@ def test_canonical_routes_and_schema(api):
         operation = paths[PREFIX + path][method]
         assert code in operation["responses"]
         assert operation["security"]
-    assert not any(path.startswith(PREFIX + "/contracts") for path in paths)
     ids = [operation["operationId"] for item in paths.values()
            for method, operation in item.items()
            if method in {"get", "post", "put", "patch", "delete"}]
@@ -86,10 +90,12 @@ def test_canonical_routes_and_schema(api):
 @pytest.mark.parametrize("method,path,_code", ROUTES)
 def test_contract_routes_require_authentication(api, method, path, _code):
     app, *_ = api
-    url = PREFIX + path.format(document_id=DOC, job_id=JOB)
+    url = PREFIX + path.format(document_id=DOC, contract_id=DOC, job_id=JOB)
     kwargs = {}
-    if path == "/documents/upload":
+    if path in ("/documents/upload", "/contracts/upload"):
         kwargs["files"] = {"file": ("synthetic.txt", b"synthetic", "text/plain")}
+    elif path == "/contracts/{contract_id}/analysis":
+        kwargs["json"] = {"jurisdiction": "IN", "contract_type": "service_agreement"}
     elif path == "/analysis/jobs":
         kwargs["json"] = {"document_id": DOC, "mode": "full_analysis",
                           "jurisdiction": "IN", "contract_type": "service_agreement"}
@@ -104,6 +110,12 @@ def test_cross_account_contract_access_is_rejected(api, uid, role):
     app, store, vectors, tasks = api
     headers = auth(uid, role)
     with TestClient(app) as client:
+        assert client.get(PREFIX + "/contracts", headers=headers).json() == []
+        assert client.get(PREFIX + "/contracts/" + DOC, headers=headers).status_code == 404
+        assert client.delete(PREFIX + "/contracts/" + DOC, headers=headers).status_code == 404
+        assert client.post(PREFIX + "/contracts/" + DOC + "/analysis", headers=headers, json={
+            "jurisdiction": "IN", "contract_type": "service_agreement",
+        }).status_code == 404
         assert client.get(PREFIX + "/documents", headers=headers).json() == []
         assert client.get(PREFIX + "/documents/" + DOC, headers=headers).status_code == 404
         assert client.delete(PREFIX + "/documents/" + DOC, headers=headers).status_code == 404
@@ -135,4 +147,33 @@ def test_document_owner_and_request_validation(api):
         assert client.get(PREFIX + "/documents?limit=201", headers=headers).status_code == 422
         assert client.get(PREFIX + "/documents/invalid", headers=headers).status_code == 422
         assert client.get(PREFIX + "/analysis/jobs/invalid", headers=headers).status_code == 422
-        assert client.get(PREFIX + "/contracts", headers=headers).status_code == 404
+        assert client.get(PREFIX + "/contracts", headers=headers).json() == [response.json()[0]]
+        assert client.get(PREFIX + "/contracts/" + DOC, headers=headers).json() == response.json()[0]
+        assert client.get(PREFIX + "/contracts/invalid", headers=headers).status_code == 422
+
+def test_contract_analysis_uses_shared_admission_and_deduplication(api, monkeypatch):
+    app, *_ = api
+    submit = AsyncMock(return_value=Submission(
+        job_id=JOB, workflow="full_analysis", reason="synthetic test",
+    ))
+    monkeypatch.setattr(app.state.orchestrator, "submit", submit)
+    body = {"jurisdiction": "IN", "contract_type": "service_agreement"}
+    with TestClient(app) as client:
+        url = PREFIX + "/contracts/" + DOC + "/analysis"
+        result = client.post(url, headers=auth(), json=body)
+        assert result.status_code == 202
+        assert result.json()["job_id"] == JOB
+        first = submit.await_args
+        assert first.args[0].document_id == DOC
+        assert first.args[0].mode == "full_analysis"
+        assert first.kwargs["initiator_id"] == "alice"
+        assert len(first.kwargs["active_dedupe_key"]) == 64
+        legacy = client.post(PREFIX + "/analysis/jobs", headers=auth(), json={
+            **body, "document_id": DOC, "mode": "full_analysis",
+        })
+        assert legacy.status_code == 202
+        assert submit.await_args.kwargs["active_dedupe_key"] == first.kwargs["active_dedupe_key"]
+        assert client.post(url, headers=auth(), json={**body, "document_id": "c" * 32}).status_code == 422
+        assert client.post(url, headers=auth(), json={**body, "mode": "legal_question"}).status_code == 422
+        assert client.post(url, headers=auth(), json={"jurisdiction": "IN"}).status_code == 422
+        assert submit.await_count == 2

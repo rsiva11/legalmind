@@ -115,10 +115,13 @@ The local image is for development/testing only, not commercial production.
 
 ## Contract API boundaries
 
-Contract uploads and lifecycle operations use `/api/v1/documents`.
-Analysis jobs use `/api/v1/analysis/jobs`; released assessments and exports
-use their existing compliance, risks and reports routes. There is no duplicate
-`/api/v1/contracts` router. See the [contract API specification](docs/api/api-specification.md)
+Contract uploads and lifecycle operations use `/api/v1/contracts`.
+Full analysis starts at `POST /api/v1/contracts/{contract_id}/analysis`;
+job status, released assessments and exports use the existing analysis,
+compliance, risks and reports routes. The previous document routes and
+general analysis submission remain backward compatible. Both entry points
+share existing document records, authorization and workflow services.
+See the [contract API specification](docs/api/api-specification.md)
 for request fields, ownership and release controls.
 
 ## Demonstration workflow

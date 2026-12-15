@@ -10,14 +10,20 @@ human review uses its dedicated review API and release controls.
 
 ## Resource boundaries
 
-There is no separate contracts collection or `/contracts` router for the
-uploaded document lifecycle. The existing contract model and repository
-serve document operations. Analysis is asynchronous and identified by a job ID.
-The empty contracts module was removed to avoid misleading or duplicating the
-public API. No existing endpoint is renamed.
+The dedicated `/contracts` router is the frontend's contract resource API.
+It uses the existing document model, repository and lifecycle services; there
+is no separate database collection or duplicated persistence logic.
+The `/documents` endpoints and `POST /analysis/jobs` remain supported
+for existing clients. Analysis is asynchronous and identified by a job ID.
+The contract ID is the existing document ID.
 
 | Method | Path (relative to base) | Successful response |
 | --- | --- | --- |
+| POST | /contracts/upload | 202 DocumentView |
+| GET | /contracts?limit=50 | 200 DocumentView array |
+| GET | /contracts/{contract_id} | 200 DocumentView |
+| DELETE | /contracts/{contract_id} | 204 empty body |
+| POST | /contracts/{contract_id}/analysis | 202 Submission |
 | POST | /documents/upload | 202 DocumentView |
 | GET | /documents?limit=50 | 200 DocumentView array |
 | GET | /documents/{document_id} | 200 DocumentView |
@@ -41,7 +47,18 @@ for document analysis. Document listing accepts a limit from 1 to 200 (default
 the internal owner ID. Path document and job identifiers are 32 lowercase
 hexadecimal characters.
 
-For full analysis, submit JSON such as:
+For full analysis, send `POST /contracts/{contract_id}/analysis` with:
+
+```json
+{
+  "jurisdiction": "IN",
+  "contract_type": "service_agreement"
+}
+```
+
+The contract ID is taken from the URL. Extra fields (including document ID,
+actor ID and mode) are rejected; the service always selects full analysis.
+Existing clients may instead submit to `POST /analysis/jobs` with:
 
 ```json
 {
@@ -86,8 +103,13 @@ administrator account to bypass ownership; use the authorized review workflow.
 
 ## Implementation mapping
 
-DocumentRecord / DocumentView -> DocumentService and DocumentLifecycleService
--> DocumentController -> documents router -> central API router -> main app.
+DocumentRecord / DocumentView / ContractAnalysisRequest -> ContractService
+(shared DocumentLifecycleService and AnalysisService) -> ContractController
+(shared DocumentController behavior) -> contracts router -> central API router
+-> main app.
+
+The existing documents router still uses DocumentLifecycleService and
+DocumentController directly.
 
 WorkflowRequest / Submission / ReleasedResult -> AnalysisService and
 Orchestrator -> AnalysisController -> analysis router -> central API router.

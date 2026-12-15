@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.contract import DocState, DocumentRecord
 
@@ -60,3 +60,17 @@ class DocumentView(BaseModel):
             page_count=r.page_count, chunk_count=r.chunk_count, withheld_count=r.withheld_count,
             needs_review=r.needs_review, notice=notice, created_at=r.created_at, processed_at=r.processed_at,
         )
+
+class ContractAnalysisRequest(BaseModel):
+    """Required rule scope for full analysis of a contract in the URL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    jurisdiction: str = Field(
+        pattern=r"^[A-Z]{2}$",
+        description="Two-letter uppercase jurisdiction code, for example IN",
+    )
+    contract_type: str = Field(
+        pattern=r"^[a-z][a-z0-9_]{1,63}$",
+        description="Governed contract type, for example service_agreement",
+    )
