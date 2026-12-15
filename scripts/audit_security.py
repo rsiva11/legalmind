@@ -14,7 +14,7 @@ sys.path.insert(0, str(BACKEND))
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 PUBLIC_API = {("post", "/api/v1/auth/login")}
 REQUIRED_API = PUBLIC_API | {("get", "/api/v1/auth/me"), ("post", "/api/v1/analysis/jobs"),
-                             ("get", "/api/v1/analysis/jobs/{job_id}")}
+                             ("get", "/api/v1/analysis/jobs/{job_id}"), ("get", "/health/details")}
 
 
 def inventory(spec):
@@ -47,7 +47,7 @@ def main():
     print("== Declared API authentication (OpenAPI) ==")
     for (method, path), protected in sorted(operations.items(), key=lambda item: (item[0][1], item[0][0])):
         print(f"  {'BEARER' if protected else 'PUBLIC/UNDECLARED'} {method.upper():6} {path}")
-        if path.startswith("/api/v1/") and not protected and (method, path) not in PUBLIC_API:
+        if (path.startswith("/api/v1/") or path == "/health/details") and not protected and (method, path) not in PUBLIC_API:
             failures.append(f"Unexpected missing bearer declaration: {method.upper()} {path}")
     missing = REQUIRED_API - operations.keys()
     if missing:
@@ -81,8 +81,10 @@ def main():
             print(f"  {name}: {metadata.version(name)}")
         except metadata.PackageNotFoundError:
             failures.append(f"Missing dependency: {name}")
+    if settings.app_env != "development" and any((app.docs_url, app.redoc_url, app.openapi_url)):
+        failures.append("API documentation routes are enabled outside development")
     print("== Deployment checks (manual) ==")
-    print("Restrict /metrics, /health/details, and API documentation at the deployment boundary.")
+    print("Verify the dedicated scrape credential and the gateway diagnostic restrictions; run the metrics probe.")
     print("Review password length/migration, TLS, login throttling, and secret storage.")
     print("Run pip-audit and npm audit separately; this inventory does not query advisory databases.")
     print("OpenAPI declarations do not prove runtime authentication or authorization; run live smoke and regression tests.")

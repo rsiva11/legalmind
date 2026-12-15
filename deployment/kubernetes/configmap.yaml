@@ -16,6 +16,7 @@ data:
   KNOWLEDGE_DIR: "/opt/legalmind/data/legal_knowledge"
   OTEL_ENABLED: "true"
   OTEL_PROMETHEUS_ENABLED: "true"
+  METRICS_SCRAPE_TOKEN_FILE: "/run/secrets/monitoring/token"
   # Supply OTEL_OTLP_ENDPOINT and JAEGER_QUERY_URL here only after provisioning
   # supported, private telemetry services. Default operation has local traces.
   WORKFLOW_TIMEOUT_SECONDS: "600"

@@ -16,6 +16,8 @@ def register_security_middleware(app: FastAPI) -> None:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith("/api/") or request.url.path in {
+            "/metrics", "/health", "/health/details",
+        }:
             response.headers.setdefault("Cache-Control", "no-store")
         return response

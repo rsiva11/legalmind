@@ -5,6 +5,7 @@ This is the validated localhost-only submission stack. It uses `APP_ENV=testing`
 From the repository root, stop any existing backend using the same database once jobs finish, then run:
 
 ```powershell
+python manage.py init-monitoring
 docker compose -p legalmind -f compose.demo.yml config --quiet
 docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
 docker compose -p legalmind -f compose.demo.yml ps
@@ -68,6 +69,7 @@ For a first-time migration only, the previous full-stack project used the old ap
 $previousProject = 'legalmind' + '-demo'
 docker compose -p $previousProject -f compose.demo.yml down
 docker compose -p legalmind -f docker-compose.yml down
+python manage.py init-monitoring
 docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
 docker compose -p legalmind -f compose.demo.yml ps
 Invoke-RestMethod http://127.0.0.1:8080/health
@@ -82,9 +84,12 @@ No `down -v`, volume pruning, or database deletion is required. Keep the same pr
 The full stack already includes both Jaeger and Prometheus. Do not start a second monitoring stack for normal Docker operation. To monitor a backend running directly on the host instead, use the separate project:
 
 ```powershell
+python manage.py init-monitoring --mode monitoring
 docker compose -p legalmind-monitoring -f docker-compose.yml up -d
 docker compose -p legalmind-monitoring -f docker-compose.yml down
 ```
+
+Set the host backend's private METRICS_SCRAPE_TOKEN_FILE to the absolute path of .legalmind-secrets/metrics-host, then restart the host backend. See [monitoring access controls](MONITORING.md).
 
 The standalone project scrapes the host backend on port 8000 and exposes Jaeger on loopback ports 16687/4318 and Prometheus on loopback port 9090. It has separate named volumes and does not replace the full application's internal monitoring.
 

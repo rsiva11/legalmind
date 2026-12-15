@@ -102,6 +102,9 @@ def run(args):
         health = check(client, "GET", "/health").json()
         require(health.get("status") == "ok" and health.get("database") == "up", "Unhealthy service")
         print("PASS: API and database health")
+        check(client, "GET", "/metrics", (401, 404, 503))
+        check(client, "GET", "/health/details", (401, 404))
+        print("PASS: anonymous operational diagnostics denied")
         check(client, "GET", API + "/documents", 401)
         user, uid = login(client, "LM_SMOKE_USER", "user")
         other, oid = login(client, "LM_SMOKE_OTHER", "user")
@@ -109,6 +112,8 @@ def run(args):
         require(len({uid, oid, aid}) == 3, "Three distinct staging accounts required")
         for path in ("/review/queue", "/observability/costs", "/audit"):
             check(client, "GET", API + path, 403, headers=user)
+        check(client, "GET", "/health/details", (403, 404), headers=user)
+        check(client, "GET", "/metrics", (401, 404, 503), headers=admin)
         print("PASS: JWT login and role restrictions")
 
         name = "release-smoke-" + uuid4().hex[:12] + ".txt"

@@ -118,6 +118,9 @@ spec:
             - name: rule-knowledge-data
               mountPath: /opt/legalmind/data
               readOnly: true
+            - name: metrics-token
+              mountPath: /run/secrets/monitoring
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -130,6 +133,11 @@ spec:
         - name: rule-knowledge-data
           persistentVolumeClaim:
             claimName: legalmind-rule-knowledge-data
+        - name: metrics-token
+          secret:
+            secretName: legalmind-metrics
+            optional: true
+            defaultMode: 0440
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi

@@ -81,6 +81,7 @@ For an existing installation using the previous Docker project name, follow the 
 3. Stop any local Uvicorn instance using the same database after its jobs finish, then build and start the stack.
 
 ```powershell
+python manage.py init-monitoring
 docker compose -p legalmind -f compose.demo.yml config --quiet
 docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
 docker compose -p legalmind -f compose.demo.yml ps
@@ -109,6 +110,14 @@ Use `python manage.py status`, `python manage.py verify` and
 `python manage.py stop` for routine operations. GNU Make is optional
 (`make up`, `make stop`). See [the startup guide](deployment/STARTUP.md)
 for Windows/Linux/macOS, the local MongoDB mode and monitoring commands.
+
+## Secure operational monitoring
+
+The startup launcher provisions a separate Prometheus scrape credential for
+each local deployment. Raw metrics require that machine credential; detailed
+health and versioned observability APIs require administrator authentication.
+The public readiness endpoint remains available. See
+[monitoring access controls](deployment/MONITORING.md).
 
 ## Standard Docker deployment files
 

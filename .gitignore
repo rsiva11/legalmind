@@ -37,3 +37,4 @@ data/legal_knowledge/*
 *.pem
 *.key
 backend/uploads-local/
+.legalmind-secrets/

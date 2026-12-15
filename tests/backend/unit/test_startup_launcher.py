@@ -80,7 +80,7 @@ def test_conflicting_project_is_not_stopped(monkeypatch):
 
 
 def test_up_validates_and_uses_health_wait(monkeypatch):
-    for name in ("check_docker", "require_config_files", "validate_config", "check_conflicting_stacks"):
+    for name in ("check_docker", "require_config_files", "validate_config", "check_conflicting_stacks", "ensure_monitoring_token"):
         monkeypatch.setattr(manage, name, Mock())
     execute, health = Mock(), Mock()
     monkeypatch.setattr(manage, "execute", execute)
@@ -96,6 +96,7 @@ def test_up_validates_and_uses_health_wait(monkeypatch):
 def test_failed_preflight_prevents_start(monkeypatch):
     monkeypatch.setattr(manage, "check_docker", Mock())
     monkeypatch.setattr(manage, "require_config_files", Mock())
+    monkeypatch.setattr(manage, "ensure_monitoring_token", Mock())
     monkeypatch.setattr(manage, "validate_config", Mock(side_effect=manage.OperatorError("invalid")))
     execute = Mock()
     monkeypatch.setattr(manage, "execute", execute)
@@ -119,6 +120,20 @@ def test_verify_targets_selected_project(monkeypatch):
     monkeypatch.setattr(manage, "capture", capture)
     command = manage.compose_command("local")
     manage.health(command, indexes=True)
-    assert capture.call_count == 2
+    assert capture.call_count == 3
     assert all(call.args[0][:len(command)] == command for call in capture.call_args_list)
     assert capture.call_args_list[1].args[0][-1] == "--check"
+    assert capture.call_args_list[2].args[0][-1] == "app.observability.check_metrics"
+
+
+def test_scraper_tokens_are_isolated_and_not_overwritten(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(manage, "ROOT", tmp_path)
+    paths = tmp_path / ".legalmind-secrets"
+    for mode, filename in (("external", "metrics-external"), ("local", "metrics-local"),
+                           ("monitoring", "metrics-host")):
+        manage.ensure_monitoring_token(mode, create=True)
+        original = (paths / filename).read_text()
+        manage.ensure_monitoring_token(mode, create=True)
+        assert (paths / filename).read_text() == original
+        assert original not in capsys.readouterr().out
+    assert len({p.read_text() for p in paths.iterdir()}) == 3

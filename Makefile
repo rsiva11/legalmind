@@ -5,13 +5,16 @@ WAIT_TIMEOUT ?= 600
 TAIL ?= 80
 
 .DEFAULT_GOAL := help
-.PHONY: help init-env check up stop status logs follow verify
+.PHONY: help init-env init-monitoring check up stop status logs follow verify
 
 help:
 	@$(PYTHON) manage.py --help
 
 init-env:
 	@$(PYTHON) manage.py init-env
+
+init-monitoring:
+	@$(PYTHON) manage.py init-monitoring --mode $(MODE)
 
 check:
 	@$(PYTHON) manage.py check --mode $(MODE)

@@ -2,7 +2,7 @@
 
 import time
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -20,6 +20,7 @@ from app.core.lifespan import (
 from app.core.logging import setup_logging
 from app.core.middleware import register_security_middleware
 from app.observability.metrics import record_request
+from app.observability.scrape_auth import require_scrape_token
 from app.observability.tracing import (
     get_current_trace_id,
     trace_async_span,
@@ -117,6 +118,7 @@ def register_metrics_endpoint(
     @application.get(
         "/metrics",
         include_in_schema=False,
+        dependencies=[Depends(require_scrape_token)],
     )
     async def prometheus_metrics() -> Response:
         return Response(
@@ -140,6 +142,10 @@ def create_app() -> FastAPI:
             "& Compliance System"
         ),
         version="0.1.0",
+        # Keep interactive documentation available for host development only.
+        docs_url="/docs" if settings.app_env == "development" else None,
+        redoc_url="/redoc" if settings.app_env == "development" else None,
+        openapi_url="/openapi.json" if settings.app_env == "development" else None,
         lifespan=lifespan,
     )
 

@@ -45,10 +45,14 @@ services:
 
       OTEL_ENABLED: "true"
       OTEL_PROMETHEUS_ENABLED: "true"
+      METRICS_SCRAPE_TOKEN_FILE: /run/secrets/metrics_token
       # Container-to-container addresses, not host-published ports.
       # The private backend/.env may contain host-mode URLs; these override them.
       OTEL_OTLP_ENDPOINT: http://jaeger:4318
       JAEGER_QUERY_URL: http://jaeger:16686
+
+    secrets:
+      - metrics_token
 
     volumes:
       - type: bind
@@ -141,6 +145,9 @@ services:
   prometheus:
     image: ${LM_PROMETHEUS_IMAGE:-prom/prometheus:latest}
 
+    secrets:
+      - metrics_token
+
     volumes:
       - ./deployment/monitoring/prometheus.demo.yml:/etc/prometheus/prometheus.yml:ro
       - demo-prometheus-data:/prometheus
@@ -159,3 +166,7 @@ volumes:
   model-cache:
   demo-jaeger-data:
   demo-prometheus-data:
+
+secrets:
+  metrics_token:
+    file: ./.legalmind-secrets/metrics-external

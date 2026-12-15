@@ -26,6 +26,9 @@ services:
     image: ${LM_PROMETHEUS_IMAGE:-prom/prometheus:latest}
     restart: unless-stopped
 
+    secrets:
+      - metrics_token
+
     volumes:
       - ./deployment/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -39,3 +42,7 @@ services:
 volumes:
   jaeger-data:
   prometheus-data:
+
+secrets:
+  metrics_token:
+    file: ./.legalmind-secrets/metrics-host

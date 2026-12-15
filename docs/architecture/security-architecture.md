@@ -12,7 +12,7 @@ The demo combines authentication, resource authorization, rule governance, evide
 | Result | Verification, rule recomputation, authorized human review and release-safe report projection |
 | Operations | Audit history, trace IDs and restricted telemetry endpoints |
 
-The demo uses `APP_ENV=testing`, disables development API keys and endpoints, and binds only the frontend and Jaeger UI to loopback. Nginx blocks `/metrics`, `/health/details`, API docs/OpenAPI and development routes at its public-facing location; authenticated operational API endpoints remain available to authorized roles. The database and Groq connection are external to the browser. Keep `.env` credentials out of Git, frontend builds and logs.
+The demo uses `APP_ENV=testing`, disables development API keys and endpoints, and binds only the frontend and Jaeger UI to loopback. Nginx blocks `/metrics`, `/health/details`, API docs/OpenAPI and development routes at its public-facing location; authenticated operational API endpoints remain available to authorized roles. The database and Groq connection are external to the browser. Raw Prometheus metrics additionally require a dedicated machine bearer credential loaded from a private file; detailed health requires a valid administrator JWT. API documentation routes are disabled outside development. See [monitoring access controls](../../deployment/MONITORING.md). Keep private environment and scraper credentials out of Git, frontend builds and logs.
 
 Production requires approved rule metadata and validation of the recorded approver. The example rules are for testing only. Do not weaken release, verification or ownership checks to make a demonstration appear complete.
 

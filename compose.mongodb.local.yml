@@ -36,3 +36,8 @@ volumes:
   local-mongodb-data:
   local-mongodb-config:
   local-mongodb-search:
+
+# Keep scraper credentials isolated from the external-database stack.
+secrets:
+  metrics_token:
+    file: ./.legalmind-secrets/metrics-local

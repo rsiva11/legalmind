@@ -125,6 +125,18 @@ Run the release smoke test against the forwarded frontend using synthetic
 accounts. Confirm private diagnostics return 404 through Nginx and verify
 internal metrics and trace export if configured.
 
+## Optional authenticated Prometheus scraping
+
+The backend mounts an optional Kubernetes Secret named legalmind-metrics at
+/run/secrets/monitoring, with key token. Provision a separate random 64-character
+lowercase hexadecimal credential through your approved secret manager, then
+mount the same credential read-only into the authorized scraper pod and set
+Prometheus authorization.type to Bearer and authorization.credentials_file
+to its mounted token path. The raw endpoint fails closed until the secret is
+available. Do not put the token in ConfigMaps, command arguments or Git.
+Limit scraper RBAC and network access; use a private encrypted transport
+where required. The admin dashboard does not require the scraper credential.
+
 ## 4. Updates, rollback and release gates
 
 Finish active analyses before updates. Keep the backend at one replica.

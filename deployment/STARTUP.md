@@ -22,7 +22,9 @@ for conflicting running legacy/local full-stack projects, builds and starts
 the current legalmind project, waits for container health, then checks the
 selected frontend's proxy connection. It preserves existing mounts and
 does not silently switch databases. Startup can recreate containers; run it
-only after active analyses have finished. The 600-second default is Compose's
+only after active analyses have finished. The launcher automatically provisions the selected project's scraper credential
+on up. A check alone is read-only and requires the credential to exist.
+The 600-second default is Compose's
 health wait, not an overall image-build timeout.
 
 ## Fresh installation
@@ -30,6 +32,7 @@ health wait, not an overall image-build timeout.
 ```powershell
 python manage.py init-env
 # Fill backend/.env privately with the required database, Groq and JWT values.
+python manage.py init-monitoring
 python manage.py check
 python manage.py up
 ```
@@ -45,12 +48,13 @@ legal knowledge ingestion, LLM availability or end-to-end release quality.
 
 | Python command | Make equivalent | Purpose |
 | --- | --- | --- |
+| python manage.py init-monitoring | make init-monitoring | Create private scraper credential without replacing it |
 | python manage.py check | make check | Configuration/engine/conflict preflight |
 | python manage.py up | make up | Build, start and verify readiness |
 | python manage.py status | make status | Selected project container state |
 | python manage.py logs | make logs | Recent logs (may contain private information) |
 | python manage.py logs --follow | make follow | Stream logs until interrupted |
-| python manage.py verify | make verify | Frontend/backend health and vector-index metadata |
+| python manage.py verify | make verify | Frontend/backend health, vector-index metadata and authenticated Prometheus target |
 | python manage.py stop | make stop | Stop containers without removing volumes |
 
 Set PYTHON=python3 for Make if required. Use --no-build on up only when
@@ -82,7 +86,8 @@ python manage.py status --mode monitoring
 python manage.py stop --mode monitoring
 ```
 
-Make accepts MODE=local or MODE=monitoring. Monitoring startup does not
+Make accepts MODE=local or MODE=monitoring. Configure the host backend's METRICS_SCRAPE_TOKEN_FILE as described in
+[MONITORING.md](MONITORING.md). Monitoring startup does not
 prove trace export or scraping. Use the existing Jaeger connectivity probe
 when the host backend is running. The default full stack already includes
 monitoring; it does not need a second monitoring project.

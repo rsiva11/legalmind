@@ -31,6 +31,7 @@ to bypass connection failures. Keep backup, restore and rotation procedures
 under the database operator's control.
 
 ```powershell
+python manage.py init-monitoring
 docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
 ```
 
@@ -61,6 +62,7 @@ for this isolated development-only deployment; a production database must use
 a dedicated least-privilege application account. No database host port is exposed.
 
 ```powershell
+python manage.py init-monitoring --mode local
 docker compose --env-file .env.mongodb-local -p legalmind-local -f compose.demo.yml -f compose.mongodb.local.yml config --quiet
 docker compose --env-file .env.mongodb-local -p legalmind-local -f compose.demo.yml -f compose.mongodb.local.yml up -d --build --wait --wait-timeout 600
 docker compose --env-file .env.mongodb-local -p legalmind-local -f compose.demo.yml -f compose.mongodb.local.yml exec backend python -m app.bootstrap_admin

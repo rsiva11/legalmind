@@ -127,6 +127,8 @@ class Settings(BaseSettings):
     otel_enabled: bool = True
     otel_otlp_endpoint: str | None = None
     otel_prometheus_enabled: bool = True
+    # Empty disables the raw scrape endpoint; never accept anonymous scrapes.
+    metrics_scrape_token_file: str = ""
 
     jaeger_query_url: str = "http://127.0.0.1:16687"
     jaeger_query_timeout_seconds: float = 5.0

@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import stat
 import subprocess
 import sys
 
@@ -172,6 +174,46 @@ def init_env() -> None:
     print("Created backend/.env from the blank template. Configure your credentials privately.")
 
 
+def ensure_monitoring_token(mode: str, *, create: bool) -> None:
+    """Maintain per-project scrape credentials without printing or rotating them.
+
+    Compose file secrets are bind-mounted; non-root containers must be able
+    to read the file. Protect its parent directory on the host.
+    """
+    directory = ROOT / ".legalmind-secrets"
+    name = "metrics-host" if mode == "monitoring" else f"metrics-{mode}"
+    path = directory / name
+    try:
+        if create:
+            directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise OperatorError("Private scraper secret directory is missing or unsafe. Run init-monitoring.")
+        if os.name != "nt" and stat.S_IMODE(directory.stat().st_mode) & 0o077:
+            raise OperatorError("Set .legalmind-secrets directory permissions to 0700.")
+        if create and not path.exists():
+            # Create exclusively and start with restrictive permissions.
+            # Only relax the file permissions after writing inside the
+            # owner-private directory, for the two non-root containers.
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="ascii", newline="") as stream:
+                    stream.write(secrets.token_hex(32))
+                if os.name != "nt":
+                    path.chmod(0o444)
+            except FileExistsError:
+                pass
+        if path.is_symlink() or not path.is_file():
+            raise OperatorError("Scraper secret is missing or unsafe. Run init-monitoring.")
+        with path.open("r", encoding="ascii") as stream:
+            token = stream.read(129)
+        if not re.fullmatch(r"[a-f0-9]{64}", token):
+            raise OperatorError("Scraper secret is invalid; use the documented rotation procedure.")
+        if os.name != "nt" and stat.S_IMODE(path.stat().st_mode) & 0o444 != 0o444:
+            raise OperatorError("Scraper file must be readable by non-root containers inside the private directory.")
+    except (OSError, UnicodeError):
+        raise OperatorError("Unable to provision/read the private scraper secret.") from None
+
+
 def health(command: list[str], *, indexes: bool = False) -> None:
     # Check the selected project's frontend, not an unrelated service on host port 8080.
     capture(
@@ -187,12 +229,18 @@ def health(command: list[str], *, indexes: bool = False) -> None:
             timeout=660,
         )
         print("PASS: both required vector indexes report compatible, queryable readiness.")
+        capture(
+            command + ["exec", "-T", "backend", "python", "-m", "app.observability.check_metrics"],
+            failure="Authenticated Prometheus scrape check failed. Inspect monitoring privately.",
+            timeout=75,
+        )
+        print("PASS: authenticated scrape, denied anonymous scrape and private gateway checks.")
     print("PASS: selected frontend can reach the healthy backend.")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init-env", "check", "up", "stop", "status", "logs", "verify"))
+    parser.add_argument("action", choices=("init-env", "init-monitoring", "check", "up", "stop", "status", "logs", "verify"))
     parser.add_argument("--mode", choices=tuple(PROJECTS), default="external")
     parser.add_argument("--wait-timeout", type=int, default=600, help="Compose startup health wait (seconds)")
     parser.add_argument("--no-build", action="store_true", help="Reuse existing images on up")
@@ -218,10 +266,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "init-env":
             init_env()
             return 0
+        if args.action == "init-monitoring":
+            ensure_monitoring_token(args.mode, create=True)
+            print("Private scraper credential is ready; no existing token was replaced.")
+            return 0
         check_docker()
         command = compose_command(args.mode)
         require_config_files(args.mode)
         if args.action in ("check", "up"):
+            ensure_monitoring_token(args.mode, create=args.action == "up")
             validate_config(args.mode, command)
             check_conflicting_stacks(args.mode)
             print(f"Configuration validated for {PROJECTS[args.mode]}.")

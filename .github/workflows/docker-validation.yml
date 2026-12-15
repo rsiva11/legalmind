@@ -26,6 +26,9 @@ jobs:
       - name: Validate Compose without real credentials
         run: |
           cp backend/.env.example backend/.env
+          python manage.py init-monitoring
+          python manage.py init-monitoring --mode local
+          python manage.py init-monitoring --mode monitoring
           docker compose -p legalmind -f compose.demo.yml config --quiet
           LM_LOCAL_MONGODB_PASSWORD=synthetic-test-only LM_LOCAL_JWT_SECRET=synthetic-test-only docker compose -p legalmind-local -f compose.demo.yml -f compose.mongodb.local.yml config --quiet
           docker compose -p legalmind-monitoring -f docker-compose.yml config --quiet

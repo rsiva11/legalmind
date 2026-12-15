@@ -40,7 +40,9 @@ def main():
             continue
         path = raw.decode("utf-8", errors="surrogateescape")
         name = PurePosixPath(path).name
-        if name == ".env" or (name.startswith(".env.") and name != ".env.example"):
+        if ".legalmind-secrets" in PurePosixPath(path).parts:
+            findings.add((path, "private scraper credential tracked"))
+        elif name == ".env" or (name.startswith(".env.") and name != ".env.example"):
             findings.add((path, "private environment file tracked"))
         elif name == ".env.example":
             result = git("show", ":" + path)

@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from app.controllers.health_controller import HealthController
+from app.core.roles import ADMIN
+from app.core.security import require_role
 from app.services.monitoring_service import MonitoringService
 
 
@@ -29,7 +31,7 @@ async def health(
     return await controller.health()
 
 
-@router.get("/health/details")
+@router.get("/health/details", dependencies=[Depends(require_role(ADMIN))])
 async def health_details(
     controller: HealthController = Depends(
         get_health_controller,

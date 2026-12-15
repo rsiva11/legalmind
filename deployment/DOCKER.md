@@ -44,6 +44,7 @@ the same startup with configuration and conflict checks. See
 Finish running jobs before rebuilding. From the project root:
 
 ```powershell
+python manage.py init-monitoring
 docker compose -p legalmind -f compose.demo.yml config --quiet
 docker compose -p legalmind -f compose.demo.yml up -d --build --wait --wait-timeout 600
 docker compose -p legalmind -f compose.demo.yml ps
@@ -54,7 +55,9 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 The frontend healthcheck verifies static UI and proxied backend health.
 Check that /metrics, /health/details, /openapi.json and /api/v1/dev
 return 404 through the browser gateway. Internal Prometheus scraping
-must continue to work. Do not use down -v or volume pruning.
+must authenticate using the dedicated file-mounted scraper credential.
+Run `python manage.py verify` to confirm the actual Prometheus target is healthy.
+See [monitoring access controls](MONITORING.md). Do not use down -v or volume pruning.
 The separate Docker validation workflow builds images and tests the
 non-root proxy against a synthetic backend without credentials or Groq.
 
