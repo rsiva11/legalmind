@@ -83,9 +83,34 @@ docker compose --env-file .env.mongodb-local -p legalmind-local -f compose.demo.
 
 Use the existing release smoke test with synthetic accounts and documents.
 Verify upload, document retrieval, analysis and legal knowledge search.
-Search indexes can build asynchronously; the next database initialization task
-adds explicit readiness and schema verification. Do not interpret a healthy
-container as proof that every application vector index is ready.
+Application startup now creates missing indexes and waits for both required
+vector indexes to report READY and queryable with compatible definitions.
+The default total initialization deadline is 180 seconds; adjust
+DATABASE_INIT_TIMEOUT_SECONDS for large existing collections. A healthy
+backend indicates that the startup index checks passed, not that all newly
+inserted data has already been indexed.
+
+For operator-driven initialization (no records are seeded or deleted):
+
+```powershell
+# From the repository root, for the host-configured database:
+python scripts/setup_database.py
+# Read-only vector-index readiness check:
+python scripts/create_indexes.py --check
+# From the running Docker backend, using its effective database settings:
+docker compose -p legalmind -f compose.demo.yml exec -T backend python -m app.database.initialize --check
+```
+
+The host scripts load backend/.env. For an isolated local Docker database use
+its exact Compose project, overlay and private environment file instead.
+A mismatched existing index is reported, not automatically dropped or updated.
+Have the database operator review the definition and plan a controlled index
+migration before retrying. A fresh index may continue building after the
+application's bounded wait expires; rerun the check later. The read-only
+check verifies vector index metadata, not all ordinary B-tree indexes or
+actual retrieval quality. Initial administrator creation remains a separate,
+interactive operator action via app.bootstrap_admin; seed_data.py delegates
+to it only with explicit opt-in in development/testing.
 Do not use `down -v` or volume pruning. To return to the original deployment,
 start the default Compose stack using the original private environment file.
 

@@ -1,7 +1,7 @@
 import logging
 from typing import Protocol
 
-from pymongo.operations import SearchIndexModel
+from app.database.search_indexes import ensure_search_index, knowledge_index_spec
 
 from app.config import get_settings
 from app.database.mongodb import get_database
@@ -21,28 +21,9 @@ class MongoKnowledgeBackend:
         return get_database()[get_settings().knowledge_collection]
 
     async def ensure_index(self) -> None:
-        s = get_settings()
-        db = get_database()
-        if s.knowledge_collection not in await db.list_collection_names():
-            await db.create_collection(s.knowledge_collection)
-        col = self._col()
-        existing = [i["name"] async for i in await col.list_search_indexes()]
-        if s.knowledge_vector_index_name in existing:
-            return
-        model = SearchIndexModel(
-            name=s.knowledge_vector_index_name,
-            type="vectorSearch",
-            definition={
-                "fields": [
-                    {"type": "vector", "path": "embedding", "numDimensions": s.embedding_dimensions, "similarity": "cosine"},
-                    {"type": "filter", "path": "source_id"},
-                    {"type": "filter", "path": "jurisdiction"},
-                ]
-            },
-        )
-        await col.create_search_index(model)
-        logger.info("Created knowledge index %s (builds in background)", s.knowledge_vector_index_name)
-
+        settings = get_settings()
+        await ensure_search_index(get_database(), knowledge_index_spec(settings),
+                                  timeout_seconds=settings.database_init_timeout_seconds)
 
     async def replace_source(self, source_id: str, docs: list[dict]) -> int:
         """Atomically replace one source while preserving its old version on failure."""
@@ -93,4 +74,7 @@ class MongoKnowledgeBackend:
             },
         ]
         cursor = await self._col().aggregate(pipeline)
-        return [doc async for doc in cursor]
+        try:
+            return [doc async for doc in cursor]
+        finally:
+            await cursor.close()

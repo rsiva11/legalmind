@@ -96,6 +96,14 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 Jaeger currently uses memory storage. Its traces are lost on restart; MongoDB records and upload files are separate. See [deployment guide](deployment/DEMO.md) for operations and shutdown.
 
+## Database initialization
+
+On startup LegalMind ensures ordinary MongoDB indexes and both vector indexes
+(document and legal knowledge). It waits for compatible, queryable vector
+indexes before becoming ready. Existing indexes are never automatically
+dropped or rewritten. See [database initialization and infrastructure](deployment/MONGODB.md)
+for operator commands and the configurable deadline.
+
 ## Optional isolated local MongoDB
 
 The default Docker deployment continues to use the configured external database.

@@ -11,7 +11,7 @@ import time
 from collections.abc import Sequence
 from copy import deepcopy
 
-from pymongo.operations import SearchIndexModel
+from app.database.search_indexes import ensure_search_index, document_index_spec
 
 from app.config import get_settings
 from app.database.mongodb import get_database
@@ -123,77 +123,10 @@ def _validate_vector(
 
 
 async def ensure_vector_index() -> None:
-    """Create the configured MongoDB vector index if missing."""
-
+    """Create missing document index and wait for its validated definition."""
     settings = get_settings()
-
-    db = get_database()
-
-    if (
-        settings.chunks_collection
-        not in await db.list_collection_names()
-    ):
-
-        await db.create_collection(
-            settings.chunks_collection
-        )
-
-        logger.info(
-            "Created vector collection: %s",
-            settings.chunks_collection,
-        )
-
-    collection = _collection()
-
-    cursor = await collection.list_search_indexes()
-
-    try:
-
-        existing = {
-            index["name"]
-            async for index in cursor
-        }
-
-    finally:
-
-        await cursor.close()
-
-    if settings.vector_index_name in existing:
-        return
-
-    model = SearchIndexModel(
-        name=settings.vector_index_name,
-        type="vectorSearch",
-        definition={
-            "fields": [
-                {
-                    "type": "vector",
-                    "path": "embedding",
-                    "numDimensions": (
-                        settings.embedding_dimensions
-                    ),
-                    "similarity": "cosine",
-                },
-                {
-                    "type": "filter",
-                    "path": "document_id",
-                },
-                {
-                    "type": "filter",
-                    "path": "metadata.clause_types",
-                },
-            ]
-        },
-    )
-
-    await collection.create_search_index(
-        model
-    )
-
-    logger.info(
-        "Vector index creation requested: %s",
-        settings.vector_index_name,
-    )
+    await ensure_search_index(get_database(), document_index_spec(settings),
+                              timeout_seconds=settings.database_init_timeout_seconds)
 
 
 async def add_chunks(

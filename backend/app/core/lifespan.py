@@ -12,7 +12,7 @@ from app.agents.verification.optimized_agent import (
 from app.config import get_settings
 from app.core.roles import ADMIN, USER
 from app.core.security import configured_keys
-from app.database.indexes import ensure_indexes
+from app.database.initialize import initialize_database
 from app.database.mongodb import (
     close_mongo_connection,
     connect_to_mongo,
@@ -41,9 +41,6 @@ from app.human_review.escalation import (
 )
 from app.human_review.review_service import (
     ReviewService,
-)
-from app.knowledge.knowledge_store import (
-    MongoKnowledgeBackend,
 )
 from app.observability.opentelemetry import (
     init_opentelemetry,
@@ -176,23 +173,17 @@ async def lifespan(app: FastAPI):
 
         await validate_user_roles()
 
-        await ensure_indexes()
+        await initialize_database()
 
         # 3. Initialize authentication and knowledge.
 
         user_store = MongoUserStore()
-
-        await user_store.ensure_indexes()
 
         auth_service = AuthService(
             user_store,
         )
 
         app.state.auth = auth_service
-
-        knowledge_backend = MongoKnowledgeBackend()
-
-        await knowledge_backend.ensure_index()
 
         _log_environment_configuration()
 
