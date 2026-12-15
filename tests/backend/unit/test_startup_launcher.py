@@ -137,3 +137,45 @@ def test_scraper_tokens_are_isolated_and_not_overwritten(monkeypatch, tmp_path, 
         assert (paths / filename).read_text() == original
         assert original not in capsys.readouterr().out
     assert len({p.read_text() for p in paths.iterdir()}) == 3
+
+
+def test_empty_scraper_placeholder_requires_explicit_repair(monkeypatch, tmp_path):
+    monkeypatch.setattr(manage, "ROOT", tmp_path)
+    directory = tmp_path / ".legalmind-secrets"
+    directory.mkdir(mode=0o700)
+    path = directory / "metrics-external"
+    path.mkdir()
+    with pytest.raises(manage.OperatorError, match="found a directory"):
+        manage.ensure_monitoring_token("external", create=True)
+    assert path.is_dir()
+    assert manage.main(["init-monitoring", "--repair-empty-placeholder"]) == 0
+    assert path.is_file()
+    original = path.read_text()
+    assert len(original) == 64
+    assert manage.main(["init-monitoring", "--repair-empty-placeholder"]) == 0
+    assert path.read_text() == original
+
+
+def test_nonempty_scraper_placeholder_is_never_deleted(monkeypatch, tmp_path):
+    monkeypatch.setattr(manage, "ROOT", tmp_path)
+    directory = tmp_path / ".legalmind-secrets"
+    directory.mkdir(mode=0o700)
+    path = directory / "metrics-external"
+    path.mkdir()
+    contents = path / "operator-owned.txt"
+    contents.write_text("preserve", encoding="utf-8")
+    with pytest.raises(manage.OperatorError, match="nonempty or in use"):
+        manage.ensure_monitoring_token("external", create=True, repair_empty_placeholder=True)
+    assert contents.read_text() == "preserve"
+
+
+def test_link_or_reparse_point_refused_before_repair(monkeypatch, tmp_path):
+    monkeypatch.setattr(manage, "ROOT", tmp_path)
+    directory = tmp_path / ".legalmind-secrets"
+    directory.mkdir(mode=0o700)
+    path = directory / "metrics-external"
+    path.mkdir()
+    monkeypatch.setattr(manage, "is_link_or_reparse_point", lambda p: p == path)
+    with pytest.raises(manage.OperatorError, match="link or reparse point"):
+        manage.ensure_monitoring_token("external", create=True, repair_empty_placeholder=True)
+    assert path.is_dir()

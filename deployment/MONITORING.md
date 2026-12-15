@@ -116,3 +116,26 @@ or rotate the token as an initial troubleshooting step. An anonymous metrics
 200 or a gateway diagnostic 200 is a security failure, not a reason to
 weaken the check. If it still fails, use the fixed FAIL line to identify
 the affected service before making further changes.
+
+### File path accidentally created as a directory
+
+If Compose is started before initializing the scraper secret, a missing
+file bind source can become a directory. The backend then cannot read a
+token and init-monitoring will refuse to replace that directory by default.
+For the external stack, finish active jobs and run from the repository root:
+
+```powershell
+docker compose -p legalmind -f compose.demo.yml stop backend prometheus
+python manage.py init-monitoring --repair-empty-placeholder
+if ($LASTEXITCODE -ne 0) { throw "Scraper credential initialization failed; do not restart yet." }
+docker compose -p legalmind -f compose.demo.yml up -d --build --force-recreate --no-deps --wait --wait-timeout 600 backend prometheus
+docker compose -p legalmind -f compose.demo.yml exec -T backend python -m app.observability.check_metrics
+```
+
+The explicit repair removes only the empty directory at the selected mode's
+expected token path using a non-recursive operation, then creates a fresh
+file exclusively. Existing valid token files are preserved. Nonempty
+directories, symlinks, Windows junctions and reparse points are refused.
+Do not delete the secret directory recursively. If the placeholder is in
+use or contains files, inspect it privately before proceeding. Always
+initialize monitoring before the first direct Compose startup.
